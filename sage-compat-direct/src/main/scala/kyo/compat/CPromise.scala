@@ -41,21 +41,27 @@ object CPromise {
       CIO.defer(self.completeExceptionally(e))
 
     /**
-      * Blocks until the promise is completed and returns its value or rethrows its failure.
-      */
-    inline def get: CIO[A] = CIO.defer(DirectRuntime.await(self.lower))
-
-    /**
-      * Returns `None` while the promise is pending or cancelled, and `Some` with the outcome once it is completed.
-      */
-    inline def poll: CIO[Option[scala.util.Try[A]]] =
-      CIO.defer(Option.when(self.isDone && !self.isCancelled)(DirectRuntime.outcome(self.lower)))
-
-    /**
       * Returns `true` if the promise has been completed.
       */
     inline def done: CIO[Boolean] =
       CIO.defer(self.isDone)
+
+  }
+
+  // These methods use the private `DirectRuntime`. If they were inline, the compiler would add a public top-level accessor for it, which
+  // conflicts with the one in `CIO.scala` and crashes the compilation of user code.
+  extension [A](self: CPromise[A]) {
+
+    /**
+      * Blocks until the promise is completed and returns its value or rethrows its failure.
+      */
+    def get: CIO[A] = CIO.defer(DirectRuntime.await(self.lower))
+
+    /**
+      * Returns `None` while the promise is pending or cancelled, and `Some` with the outcome once it is completed.
+      */
+    def poll: CIO[Option[scala.util.Try[A]]] =
+      CIO.defer(Option.when(self.isDone && !self.isCancelled)(DirectRuntime.outcome(self.lower)))
 
   }
 

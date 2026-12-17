@@ -154,6 +154,9 @@ lazy val compatCe = project
   .settings(name := "sage-compat-ce")
   .settings(commonSettings)
   .settings(mimaSettings)
+  // Compile the modules that use the binding against its jar, as user projects do. The compiler resolves some conflicts between top-level
+  // definitions by file date, and only the entries of a jar all have the same date, so class directories hide those conflicts.
+  .settings(exportJars := true)
   .settings(
     libraryDependencies ++= Seq(
       "org.typelevel" %% "cats-effect" % catsEffectVersion,
@@ -177,6 +180,8 @@ lazy val compatDirect = project
   .settings(name := "sage-compat-direct")
   .settings(commonSettings)
   .settings(mimaSettings)
+  // see `compatCe`
+  .settings(exportJars := true)
 
 // Run the bundled `kyo.compat` conformance suite against the direct binding, as `ceConformance` does for the Cats Effect binding.
 lazy val directConformance = (projectMatrix in file("sage-compat-direct/.conformance"))
