@@ -22,12 +22,6 @@ private[client] enum Fault {
     case Redirected(redirect) if redirect.kind == RedirectKind.Ask => RefreshPolicy.Throttled
     case Redirected(_) | Demoted | Lost(_)                         => RefreshPolicy.Forced
   }
-
-  // return true when the server rejected the command before execution and retrying the same command is safe
-  def selfClearing: Boolean = this match {
-    case TryAgain | Unavailable(_) => true
-    case _                         => false
-  }
 }
 
 /**

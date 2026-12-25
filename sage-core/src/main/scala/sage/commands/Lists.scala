@@ -3,7 +3,7 @@ package sage.commands
 import sage.Bytes
 import sage.SageException.DecodeError
 import sage.codec.{KeyCodec, ValueCodec}
-import sage.commands.Args.Count
+import sage.commands.Args.{Count, MaxLen}
 import sage.protocol.Frame
 
 /**
@@ -25,7 +25,6 @@ private[sage] object Lists {
   private val sideArg     = Args.keywords(ListSide.values)
   private val positionArg = Args.keywords(InsertPosition.values)
   private val Rank        = Bytes.utf8("RANK")
-  private val MaxLen      = Bytes.utf8("MAXLEN")
 
   def lPush[K, V](key: K, first: V, rest: V*)(using keyCodec: KeyCodec[K], valueCodec: ValueCodec[V]): Command[Long] =
     Command("LPUSH", Command.FirstKey, Args.keyThen(key, first, rest)(valueCodec.encode), Decode.long)

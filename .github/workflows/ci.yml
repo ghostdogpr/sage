@@ -71,12 +71,12 @@ jobs:
         with:
           path: ~/.docker-images
           # keep the tags here in sync with integration-tests Images.scala; bump the key when they change
-          key: docker-images-v3-redis8.8.0-valkey9.1.0-redis6.2-redis5.0.14
+          key: docker-images-v4-redis8.8.0-valkey9.1.0-valkey-bundle9.1.0-redis6.2-redis5.0.14
       - name: Pull and save server images
         if: steps.images.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/.docker-images
-          for img in redis:8.8.0 valkey/valkey:9.1.0 redis:6.2 redis:5.0.14; do
+          for img in redis:8.8.0 valkey/valkey:9.1.0 valkey/valkey-bundle:9.1.0 redis:6.2 redis:5.0.14; do
             docker pull "$img"
             docker save "$img" -o ~/.docker-images/"${img//[\/:]/_}".tar
           done

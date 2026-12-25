@@ -3,6 +3,7 @@ package sage.commands
 import sage.Bytes
 import sage.SageException.DecodeError
 import sage.codec.{KeyCodec, ValueCodec}
+import sage.commands.Args.{Flush, Kill, Load}
 import sage.commands.KeyArgs.ScriptVerb
 import sage.protocol.Frame
 
@@ -14,10 +15,7 @@ import sage.protocol.Frame
   */
 private[sage] object Scripting {
 
-  private val Load   = Bytes.utf8("LOAD")
   private val Exists = Bytes.utf8("EXISTS")
-  private val Flush  = Bytes.utf8("FLUSH")
-  private val Kill   = Bytes.utf8("KILL")
   private val Show   = Bytes.utf8("SHOW")
 
   def eval(script: String): Command[Frame] = KeyArgs.scriptCall(ScriptVerb.Eval, script, Seq.empty[Bytes], Seq.empty[Bytes])

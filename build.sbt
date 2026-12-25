@@ -46,7 +46,6 @@ inThisBuild(
     licenses         := List(License.Apache2),
     scmInfo          := Some(ScmInfo(url("https://github.com/ghostdogpr/sage/"), "scm:git:git@github.com:ghostdogpr/sage.git")),
     developers       := List(Developer("ghostdogpr", "Pierre Ricadat", "ghostdogpr@gmail.com", url("https://github.com/ghostdogpr"))),
-    resolvers += Resolver.sonatypeCentralSnapshots,
     compatKyoVersion := kyoVersion
   )
 )
@@ -88,13 +87,13 @@ addCommandAlias("itPekko", "integrationTestsPekko/test")
 addCommandAlias("itKyo", "integrationTestsKyo/test")
 addCommandAlias("itDirect", "integrationTestsDirect/test")
 
-addCommandAlias("exampleKyo", "examplesKyo/run")
-
 addCommandAlias(
   "mima",
   "all core/mimaReportBinaryIssues opentelemetry/mimaReportBinaryIssues compatCe/mimaReportBinaryIssues " +
     "clientZio/mimaReportBinaryIssues clientCe/mimaReportBinaryIssues clientOx/mimaReportBinaryIssues " +
-    "clientPekko/mimaReportBinaryIssues clientKyo/mimaReportBinaryIssues compatDirect/mimaReportBinaryIssues clientDirect/mimaReportBinaryIssues"
+    "clientPekko/mimaReportBinaryIssues clientKyo/mimaReportBinaryIssues compatDirect/mimaReportBinaryIssues clientDirect/mimaReportBinaryIssues " +
+    "testkitZio/mimaReportBinaryIssues testkitCe/mimaReportBinaryIssues testkitOx/mimaReportBinaryIssues " +
+    "testkitPekko/mimaReportBinaryIssues testkitKyo/mimaReportBinaryIssues testkitDirect/mimaReportBinaryIssues"
 )
 
 addCommandAlias(
@@ -197,7 +196,6 @@ lazy val client = (projectMatrix in file("sage-client"))
   .settings(name := "sage-client")
   .settings(commonSettings)
   .settings(mimaSettings)
-  .settings(mimaBinaryIssueFilters ++= sageConfigProtocolFilters)
   .settings(parallelUnitTests)
   .settings(
     // compatLibrary emits an implicit Future anchor row; it's a compile-only baseline, never published
@@ -228,6 +226,7 @@ lazy val testkit = (projectMatrix in file("sage-testkit"))
   .dependsOn(client)
   .settings(name := "sage-testkit")
   .settings(commonSettings)
+  .settings(mimaSettings)
   .settings(parallelUnitTests)
   .settings(
     // the Future anchor row only checks that the shared sources compile
@@ -335,8 +334,7 @@ lazy val benchmarks = (projectMatrix in file("benchmarks"))
   .settings(commonSettings)
   .settings(
     publish / skip                        := true,
-    // Matrix cells have a non-existent baseDirectory (e.g. benchmarks/ce/jvm); fork JMH from the repo root so the JVM launches and the
-    // -rff benchmarks/results/*.json paths resolve there
+    // fork JMH from the repo root so that relative -rff paths resolve there
     Jmh / run / forkOptions               := (Jmh / run / forkOptions).value.withWorkingDirectory((ThisBuild / baseDirectory).value),
     libraryDependencies += "com.dimafeng" %% "testcontainers-scala-core" % testcontainersVersion,
     libraryDependencies ++= {
@@ -391,12 +389,6 @@ lazy val mimaSettings = Def.settings(
     else previousStableVersion.value.map(organization.value %% moduleName.value % _).toSet
   }
 )
-
-// Accept the SageConfig.protocol addition; these can be removed once the next release is the MiMa baseline (previousStableVersion).
-lazy val sageConfigProtocolFilters = {
-  import com.typesafe.tools.mima.core._
-  Seq("this", "apply", "copy").map(method => ProblemFilters.exclude[DirectMissingMethodProblem](s"sage.client.SageConfig.$method"))
-}
 
 // Only for container-free cells: integration suites each boot their own container, so running them in
 // parallel would multiply peak load and invite timing races

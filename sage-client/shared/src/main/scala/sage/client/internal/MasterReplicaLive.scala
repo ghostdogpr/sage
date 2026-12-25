@@ -227,8 +227,8 @@ final private[client] class MasterReplicaLive(
 
   // this node cannot answer the read, which says nothing about the read itself
   private def servesNoRead(error: Throwable): Boolean = Fault.categorize(error) match {
-    case Fault.Lost(_) => true
-    case fault         => fault.selfClearing
+    case Fault.Lost(_) | Fault.TryAgain | Fault.Unavailable(_) => true
+    case _                                                     => false
   }
 
   protected def submitPipeline[R](p: Pipeline[R]): CIO[Vector[Either[SageException, Any]]] =

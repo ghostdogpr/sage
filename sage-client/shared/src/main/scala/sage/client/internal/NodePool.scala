@@ -15,8 +15,7 @@ import sage.cluster.Node
 
 /**
   * Stores one [[MultiplexedConnection]] for each [[Node]]. Concurrent callers for the same node share one connection attempt and receive the same result.
-  * If an attempt finishes after [[close]], its connection is closed. Master-replica clients use these pools for both roles. Cluster clients
-  * use one for replicas and a separate pool for masters because master failures affect redirects and topology refresh.
+  * If an attempt finishes after [[close]], its connection is closed.
   */
 final private[client] class NodePool(
   nodeFactory: Node => MultiplexedConnection.TransportFactory,

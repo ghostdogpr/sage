@@ -3,7 +3,7 @@ package sage.commands
 import sage.Bytes
 import sage.SageException.DecodeError
 import sage.codec.{KeyCodec, ValueCodec}
-import sage.commands.Args.{LimitWord, Match, Max, Min, Rev, WithValues}
+import sage.commands.Args.{And, LimitWord, Match, Max, Min, Or, Rev, WithValues, Xor}
 import sage.protocol.Frame
 
 /**
@@ -64,35 +64,30 @@ final case class ArrayInfoFull(
 private[sage] object Arrays {
 
   private val NoCaseWord = Bytes.utf8("NOCASE")
-  private val And        = Bytes.utf8("AND")
-  private val Or         = Bytes.utf8("OR")
   private val combineArg = Args.keywords(ArGrepCombine.values)
   private val Full       = Bytes.utf8("FULL")
   private val Exact      = Bytes.utf8("EXACT")
   private val Glob       = Bytes.utf8("GLOB")
   private val Re         = Bytes.utf8("RE")
   private val Sum        = Bytes.utf8("SUM")
-  private val Xor        = Bytes.utf8("XOR")
   private val Used       = Bytes.utf8("USED")
 
-  private def idx(i: Long): Bytes = Args.long(i)
-
   def arSet[K, V](key: K, index: Long, first: V, rest: V*)(using k: KeyCodec[K], v: ValueCodec[V]): Command[Long] =
-    Command("ARSET", Command.FirstKey, k.encode(key) +: idx(index) +: (first +: rest.toVector).map(v.encode), Decode.long)
+    Command("ARSET", Command.FirstKey, k.encode(key) +: Args.long(index) +: (first +: rest.toVector).map(v.encode), Decode.long)
 
   def arMSet[K, V](key: K, first: (Long, V), rest: (Long, V)*)(using k: KeyCodec[K], v: ValueCodec[V]): Command[Long] =
     Command(
       "ARMSET",
       Command.FirstKey,
-      k.encode(key) +: (first +: rest.toVector).flatMap { case (i, value) => Vector(idx(i), v.encode(value)) },
+      k.encode(key) +: (first +: rest.toVector).flatMap { case (i, value) => Vector(Args.long(i), v.encode(value)) },
       Decode.long
     )
 
   def arGet[K, V](key: K, index: Long)(using k: KeyCodec[K], v: ValueCodec[V]): Command[Option[V]] =
-    Command.read("ARGET", Command.FirstKey, Vector(k.encode(key), idx(index)), Decode.optionalValue)
+    Command.read("ARGET", Command.FirstKey, Vector(k.encode(key), Args.long(index)), Decode.optionalValue)
 
   def arMGet[K, V](key: K, first: Long, rest: Long*)(using k: KeyCodec[K], v: ValueCodec[V]): Command[Vector[Option[V]]] =
-    Command.read("ARMGET", Command.FirstKey, Args.keyThen(key, first, rest)(idx), Decode.vector(Decode.optionalValue))
+    Command.read("ARMGET", Command.FirstKey, Args.keyThen(key, first, rest)(Args.long), Decode.vector(Decode.optionalValue))
 
   def arLen[K](key: K)(using k: KeyCodec[K]): Command[Long] =
     Command.read("ARLEN", Command.FirstKey, Vector(k.encode(key)), Decode.long)
@@ -101,27 +96,27 @@ private[sage] object Arrays {
     Command.read("ARCOUNT", Command.FirstKey, Vector(k.encode(key)), Decode.long)
 
   def arGetRange[K, V](key: K, start: Long, end: Long)(using k: KeyCodec[K], v: ValueCodec[V]): Command[Vector[Option[V]]] =
-    Command.read("ARGETRANGE", Command.FirstKey, Vector(k.encode(key), idx(start), idx(end)), Decode.vector(Decode.optionalValue))
+    Command.read("ARGETRANGE", Command.FirstKey, Vector(k.encode(key), Args.long(start), Args.long(end)), Decode.vector(Decode.optionalValue))
 
   def arRing[K, V](key: K, size: Long, first: V, rest: V*)(using k: KeyCodec[K], v: ValueCodec[V]): Command[Long] =
-    Command("ARRING", Command.FirstKey, k.encode(key) +: idx(size) +: (first +: rest.toVector).map(v.encode), Decode.long)
+    Command("ARRING", Command.FirstKey, k.encode(key) +: Args.long(size) +: (first +: rest.toVector).map(v.encode), Decode.long)
 
   def arLastItems[K, V](key: K, count: Long, rev: Boolean = false)(using k: KeyCodec[K], v: ValueCodec[V]): Command[Vector[V]] =
     Command.read(
       "ARLASTITEMS",
       Command.FirstKey,
-      Vector(k.encode(key), idx(count)) ++ Args.flag(rev, Rev),
+      Vector(k.encode(key), Args.long(count)) ++ Args.flag(rev, Rev),
       Decode.vector(Decode.value)
     )
 
   def arDel[K](key: K, first: Long, rest: Long*)(using k: KeyCodec[K]): Command[Long] =
-    Command("ARDEL", Command.FirstKey, Args.keyThen(key, first, rest)(idx), Decode.long)
+    Command("ARDEL", Command.FirstKey, Args.keyThen(key, first, rest)(Args.long), Decode.long)
 
   def arDelRange[K](key: K, first: (Long, Long), rest: (Long, Long)*)(using k: KeyCodec[K]): Command[Long] =
     Command(
       "ARDELRANGE",
       Command.FirstKey,
-      k.encode(key) +: (first +: rest.toVector).flatMap { case (s, e) => Vector(idx(s), idx(e)) },
+      k.encode(key) +: (first +: rest.toVector).flatMap { case (s, e) => Vector(Args.long(s), Args.long(e)) },
       Decode.long
     )
 
@@ -132,13 +127,13 @@ private[sage] object Arrays {
     Command.read("ARNEXT", Command.FirstKey, Vector(k.encode(key)), Decode.optionalLong)
 
   def arSeek[K](key: K, index: Long)(using k: KeyCodec[K]): Command[Boolean] =
-    Command("ARSEEK", Command.FirstKey, Vector(k.encode(key), idx(index)), Decode.flag)
+    Command("ARSEEK", Command.FirstKey, Vector(k.encode(key), Args.long(index)), Decode.flag)
 
   def arScan[K, V](key: K, start: Long, end: Long, limit: Option[Long] = None)(using k: KeyCodec[K], v: ValueCodec[V]): Command[Vector[(Long, V)]] =
     Command.read(
       "ARSCAN",
       Command.FirstKey,
-      Vector(k.encode(key), idx(start), idx(end)) ++ Args.optLong(LimitWord, limit),
+      Vector(k.encode(key), Args.long(start), Args.long(end)) ++ Args.optLong(LimitWord, limit),
       indexValuePairs
     )
 
@@ -178,7 +173,7 @@ private[sage] object Arrays {
   def arOpUsed[K](key: K, start: Long, end: Long)(using KeyCodec[K]): Command[Long] = arop(key, start, end, Used, Decode.long)
 
   def arOpMatch[K, V](key: K, start: Long, end: Long, value: V)(using k: KeyCodec[K], v: ValueCodec[V]): Command[Long] =
-    Command.read("AROP", Command.FirstKey, Vector(k.encode(key), idx(start), idx(end), Match, v.encode(value)), Decode.long)
+    Command.read("AROP", Command.FirstKey, Vector(k.encode(key), Args.long(start), Args.long(end), Match, v.encode(value)), Decode.long)
 
   def arInfo[K](key: K)(using k: KeyCodec[K]): Command[ArrayInfo] =
     Command.read("ARINFO", Command.FirstKey, Vector(k.encode(key)), decodeInfo)
@@ -187,7 +182,7 @@ private[sage] object Arrays {
     Command.read("ARINFO", Command.FirstKey, Vector(k.encode(key), Full), decodeInfoFull)
 
   private def arop[K, A](key: K, start: Long, end: Long, op: Bytes, decode: Frame => Either[DecodeError, A])(using k: KeyCodec[K]): Command[A] =
-    Command.read("AROP", Command.FirstKey, Vector(k.encode(key), idx(start), idx(end), op), decode)
+    Command.read("AROP", Command.FirstKey, Vector(k.encode(key), Args.long(start), Args.long(end), op), decode)
 
   private def grepArgs(
     key: Bytes,
@@ -201,7 +196,7 @@ private[sage] object Arrays {
     withValues: Boolean
   ): Vector[Bytes] = {
     val predTokens = rest.foldLeft(predicateArgs(first))((acc, p) => (acc :+ combineArg(combine)) ++ predicateArgs(p))
-    Vector(key, idx(start), idx(end)) ++ predTokens ++
+    Vector(key, Args.long(start), Args.long(end)) ++ predTokens ++
       Args.optLong(LimitWord, limit) ++
       Args.flag(withValues, WithValues) ++
       Args.flag(noCase, NoCaseWord)

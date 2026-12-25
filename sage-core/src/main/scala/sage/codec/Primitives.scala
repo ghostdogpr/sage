@@ -13,8 +13,6 @@ private[sage] object Primitives {
   private val One        = Bytes.utf8("1")
   private val MaxPreview = 64
 
-  def encodeInt(value: Int): Bytes = encodeLong(value.toLong)
-
   def encodeLong(value: Long): Bytes =
     if (value == 0L) Zero
     else if (value == 1L) One

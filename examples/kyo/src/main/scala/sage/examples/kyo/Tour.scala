@@ -7,7 +7,7 @@ import sage.backend.*
 
 /**
   * Runnable Kyo tour. It opens the client with `scoped`, handles its `Scope` with `Scope.run`, and shares the client across the examples.
-  * Start a server on localhost:6379 as described in examples/README.md, then run `sbt exampleKyo`.
+  * Start a server on localhost:6379 as described in examples/README.md, then run `sbt examplesKyo/run`.
   */
 object Tour extends KyoApp {
 

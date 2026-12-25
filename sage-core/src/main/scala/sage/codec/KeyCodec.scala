@@ -60,7 +60,7 @@ object KeyCodec {
   /**
     * Decimal `Int`; decoding rejects non-numeric or out-of-range input.
     */
-  given int: KeyCodec[Int] = from(Primitives.encodeInt)(Primitives.decodeLong("Int", Int.MinValue, Int.MaxValue)(_).map(_.toInt))
+  given int: KeyCodec[Int] = from[Int](Primitives.encodeLong(_))(Primitives.decodeLong("Int", Int.MinValue, Int.MaxValue)(_).map(_.toInt))
 
   /**
     * Decimal `Long`; decoding rejects non-numeric or out-of-range input.

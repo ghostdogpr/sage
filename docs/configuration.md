@@ -191,7 +191,7 @@ val config = SageConfig(
 )
 ```
 
-Disable client-side caching when a proxy or ACL permits ordinary commands but denies `CLIENT TRACKING`. A `cached` read then runs without caching, so the same call works against both server configurations.
+Set `enabled = false` to turn client-side caching off. A `cached` read then runs without caching. The client does the same when the server denies `CLIENT TRACKING`, so that case needs no configuration.
 
 ```scala
 val config = SageConfig(

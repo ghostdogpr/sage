@@ -6,7 +6,7 @@ import java.util.concurrent.locks.ReentrantLock
 import scala.annotation.tailrec
 import scala.util.{Failure, Success, Try}
 
-import sage.{Bytes, SageEvent}
+import sage.SageEvent
 import sage.SageException.NotConnected
 import sage.client.SageConfig
 import sage.cluster.Node

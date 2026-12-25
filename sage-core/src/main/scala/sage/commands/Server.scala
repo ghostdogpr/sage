@@ -7,7 +7,7 @@ import scala.concurrent.duration.*
 import sage.Bytes
 import sage.SageException.DecodeError
 import sage.codec.Primitives
-import sage.commands.Args.{Count, Get}
+import sage.commands.Args.{Count, Get, Len}
 import sage.protocol.Frame
 
 /**
@@ -113,7 +113,6 @@ private[sage] object Server {
   private val Usage           = Bytes.utf8("USAGE")
   private val Samples         = Bytes.utf8("SAMPLES")
   private val Purge           = Bytes.utf8("PURGE")
-  private val SlowLen         = Bytes.utf8("LEN")
   private val History         = Bytes.utf8("HISTORY")
   private val Latest          = Bytes.utf8("LATEST")
   private val Reset           = Bytes.utf8("RESET")
@@ -238,7 +237,7 @@ private[sage] object Server {
   def slowLogGet(count: Option[Long] = None): Command[Vector[SlowLogEntry]] =
     Command("SLOWLOG", Command.NoKeys, Get +: count.map(n => Args.long(n)).toVector, Decode.vector(decodeSlowLog))
 
-  val slowLogLen: Command[Long]   = Command("SLOWLOG", Command.NoKeys, Vector(SlowLen), Decode.long)
+  val slowLogLen: Command[Long]   = Command("SLOWLOG", Command.NoKeys, Vector(Len), Decode.long)
   val slowLogReset: Command[Unit] = Command("SLOWLOG", Command.NoKeys, Vector(Reset), Decode.ok)
 
   // `count` of -1 returns every entry of the type
@@ -246,7 +245,7 @@ private[sage] object Server {
     Command("COMMANDLOG", Command.NoKeys, Vector(Get, Args.long(count), CommandLogType.wire(logType)), Decode.vector(decodeCommandLog))
 
   def commandLogLen(logType: CommandLogType): Command[Long] =
-    Command("COMMANDLOG", Command.NoKeys, Vector(SlowLen, CommandLogType.wire(logType)), Decode.long)
+    Command("COMMANDLOG", Command.NoKeys, Vector(Len, CommandLogType.wire(logType)), Decode.long)
 
   def commandLogReset(logType: CommandLogType): Command[Unit] =
     Command("COMMANDLOG", Command.NoKeys, Vector(Reset, CommandLogType.wire(logType)), Decode.ok)

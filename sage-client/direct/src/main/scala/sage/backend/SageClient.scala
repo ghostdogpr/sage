@@ -67,7 +67,7 @@ extension [K](client: Client[[A] =>> A, K])(using @unused ev: KeyCodec[K]) {
     CStream.unfold[S, Vector[A]](pages.init)(pages.step).flatMap(items => CStream.init(items)).lower
 
   /**
-    * Lazily pages an entire stream by range, batching `XRANGE` and advancing past the last id each page. Stops when a page comes back empty.
+    * Lazily pages an entire stream by range, batching `XRANGE` and advancing past the last id each page. Stops at a page shorter than `batch`.
     */
   def xRangeAll[F: KeyCodec, V: ValueCodec](
     key: K,
