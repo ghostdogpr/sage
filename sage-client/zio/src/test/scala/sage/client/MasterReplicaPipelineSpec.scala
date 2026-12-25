@@ -24,15 +24,7 @@ class MasterReplicaPipelineSpec extends munit.FunSuite {
   private val replica  = Node("replica-host", 7001)
   private val replica2 = Node("replica2-host", 7002)
 
-  private def occurrences(haystack: String, needle: String): Int = {
-    var count = 0
-    var from  = haystack.indexOf(needle)
-    while (from >= 0) {
-      count += 1
-      from = haystack.indexOf(needle, from + needle.length)
-    }
-    count
-  }
+  private def occurrences(haystack: String, needle: String): Int = haystack.sliding(needle.length).count(_ == needle)
 
   final private class RoutingTracer extends CommandTracer {
     val routed                                      = new ConcurrentLinkedQueue[(String, Node)]()
@@ -48,7 +40,6 @@ class MasterReplicaPipelineSpec extends munit.FunSuite {
 
   // one reply per command occurrence in a batch; only the master answers ROLE; other bootstrap commands each get a single OK
   final private class PipelineScript(role: Frame, failure: Option[(Node, Frame)], disconnectOnRead: Option[Node]) {
-    val readsByNode = new ConcurrentLinkedQueue[Node]()
     val readBatches = new ConcurrentLinkedQueue[(Node, Int)]()
     val readFailure = new AtomicReference(failure)
     val readReplies = new AtomicReference[Option[(Node, Vector[Frame])]](None)
@@ -71,7 +62,6 @@ class MasterReplicaPipelineSpec extends munit.FunSuite {
       else {
         val reads  = occurrences(s, "PREAD")
         val writes = occurrences(s, "PWRITE")
-        (0 until reads).foreach(_ => readsByNode.add(node))
         if (reads > 0) { readBatches.add(node -> reads): Unit }
         if (reads > 0 && disconnectOnRead.contains(node)) {
           disconnect()
@@ -95,7 +85,6 @@ class MasterReplicaPipelineSpec extends munit.FunSuite {
     latch: CountDownLatch,
     script: PipelineScript
   ) {
-    def readsByNode: ConcurrentLinkedQueue[Node]                    = script.readsByNode
     def readBatches: ConcurrentLinkedQueue[(Node, Int)]             = script.readBatches
     def readFailure: AtomicReference[Option[(Node, Frame)]]         = script.readFailure
     def readReplies: AtomicReference[Option[(Node, Vector[Frame])]] = script.readReplies
@@ -201,7 +190,6 @@ class MasterReplicaPipelineSpec extends munit.FunSuite {
       .unsafeRun
       .map { _ =>
         assert(f.latch.await(2, TimeUnit.SECONDS), "expected a completion per pipeline position")
-        assertEquals(f.readsByNode.asScala.toVector, Vector(replica, replica, master, master))
         assertEquals(f.readBatches.asScala.toVector, Vector(replica -> 2, master -> 2))
         assertEquals(f.completions.asScala.toVector.map(_.node), Vector(Some(master), Some(master)))
         f.live.close.unsafeRun
@@ -219,7 +207,7 @@ class MasterReplicaPipelineSpec extends munit.FunSuite {
       .map { results =>
         assert(results.forall(_.isLeft), s"expected the replica's command errors, got $results")
         assert(f.latch.await(2, TimeUnit.SECONDS), "expected a completion per pipeline position")
-        assertEquals(f.readsByNode.asScala.toVector, Vector(replica, replica))
+        assertEquals(f.readBatches.asScala.toVector, Vector(replica -> 2))
         assertEquals(f.completions.asScala.toVector.map(_.node), Vector(Some(replica), Some(replica)))
         f.live.close.unsafeRun
       }
@@ -255,7 +243,6 @@ class MasterReplicaPipelineSpec extends munit.FunSuite {
       .map { results =>
         assert(results.forall(_.isRight), s"the fallback attempt should replace every result from the refused node, got $results")
         assert(f.latch.await(2, TimeUnit.SECONDS), "expected a completion per pipeline position")
-        assertEquals(f.readsByNode.asScala.toVector, Vector(replica, replica, master, master))
         assertEquals(f.readBatches.asScala.toVector, Vector(replica -> 2, master -> 2))
         assertEquals(f.completions.asScala.toVector.map(_.node), Vector(Some(master), Some(master)))
         f.live.close.unsafeRun
@@ -272,7 +259,6 @@ class MasterReplicaPipelineSpec extends munit.FunSuite {
       .unsafeRun
       .map { _ =>
         assert(f.latch.await(2, TimeUnit.SECONDS), "expected a completion per pipeline position")
-        assertEquals(f.readsByNode.asScala.toVector, Vector(master, master, replica, replica))
         assertEquals(f.readBatches.asScala.toVector, Vector(master -> 2, replica -> 2))
         assertEquals(f.completions.asScala.toVector.map(_.node), Vector(Some(replica), Some(replica)))
         f.live.close.unsafeRun
@@ -299,7 +285,6 @@ class MasterReplicaPipelineSpec extends munit.FunSuite {
       .unsafeRun
       .map { _ =>
         assert(f.latch.await(2, TimeUnit.SECONDS), "expected a completion per pipeline position")
-        assertEquals(f.readsByNode.asScala.toVector, Vector(replica, replica, master, master))
         assertEquals(f.readBatches.asScala.toVector, Vector(replica -> 2, master -> 2))
         assertEquals(f.completions.asScala.toVector.map(_.node), Vector(Some(master), Some(master)))
         f.live.close.unsafeRun
@@ -317,7 +302,6 @@ class MasterReplicaPipelineSpec extends munit.FunSuite {
       .unsafeRun
       .map { _ =>
         assert(f.latch.await(2, TimeUnit.SECONDS), "expected a completion per pipeline position")
-        assertEquals(f.readsByNode.asScala.toVector, Vector(replica, replica, replica2, replica2))
         assertEquals(f.readBatches.asScala.toVector, Vector(replica -> 2, replica2 -> 2))
         assertEquals(f.completions.asScala.toVector.map(_.node), Vector(Some(replica2), Some(replica2)))
         f.live.close.unsafeRun

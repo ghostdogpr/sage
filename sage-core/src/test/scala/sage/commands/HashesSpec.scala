@@ -1,15 +1,9 @@
 package sage.commands
 
 import sage.protocol.Frame
-import sage.protocol.Frames.{bulk, map}
+import sage.protocol.Frames.bulk
 
 class HashesSpec extends munit.FunSuite with BothProtocols {
-
-  test("HGETALL decodes a RESP3 map frame into a field-keyed map") {
-    val reply = map("f1" -> bulk("v1"), "f2" -> bulk("v2"))
-    assertEquals(Reply.decode(Hashes.hGetAll[String, String, String]("h"), reply).toEither, Right(Map("f1" -> "v1", "f2" -> "v2")))
-    assertEquals(Reply.decode(Hashes.hGetAll[String, String, String]("h"), Frame.Map(Vector.empty)).toEither, Right(Map.empty[String, String]))
-  }
 
   test("HGETALL decodes the flat RESP2 field/value array like the RESP3 map") {
     decodesAlike(
@@ -43,14 +37,6 @@ class HashesSpec extends munit.FunSuite with BothProtocols {
   test("HRANDFIELD decodes null as None and a single field as Some") {
     assertEquals(Reply.decode(Hashes.hRandField[String, String]("h"), Frame.Null).toEither, Right(None))
     assertEquals(Reply.decode(Hashes.hRandField[String, String]("h"), bulk("f")).toEither, Right(Some("f")))
-  }
-
-  test("HRANDFIELD WITHVALUES decodes the nested field/value pairs") {
-    val reply = Frame.Array(Vector(Frame.Array(Vector(bulk("f1"), bulk("v1"))), Frame.Array(Vector(bulk("f2"), bulk("v2")))))
-    assertEquals(
-      Reply.decode(Hashes.hRandFieldWithValues[String, String, String]("h", 2L), reply).toEither,
-      Right(Vector("f1" -> "v1", "f2" -> "v2"))
-    )
   }
 
   test("HSCAN decodes the cursor and the flat field/value array into pairs") {

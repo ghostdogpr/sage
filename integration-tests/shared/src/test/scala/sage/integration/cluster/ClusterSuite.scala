@@ -41,7 +41,6 @@ class ClusterSuite extends BothServersSuite {
   private def clusterTest(options: TestOptions)(body: Client[CIO, String] => CIO[Any])(using Location): Unit =
     serverTest(options)(server => connectAndUse(clusterConfig(server))(body))
 
-  // one shared container per server, so each cluster is formed once and all routing exercised in a single test
   clusterTest("single-key commands, pipelines, and transactions route against a real cluster") { client =>
     client.set("greeting", "hello") >>
       client.get[String]("greeting").is(Some("hello")) >>

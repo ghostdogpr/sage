@@ -144,8 +144,8 @@ class LockExecutorSpec extends munit.FunSuite {
     }
   }
 
-  private def executor(lease: FiniteDuration = 3.seconds, namespace: String = "lock") =
-    new LockExecutor[String](lease, namespace, replicaAcknowledgement = true)
+  private def executor(lease: FiniteDuration = 3.seconds) =
+    new LockExecutor[String](lease, "lock", replicaAcknowledgement = true)
 
   test("namespace framing distinguishes ambiguous prefixes and preserves binary key bytes") {
     val a      = new LockExecutor[String](1.second, "a", replicaAcknowledgement = true).key("b:c")

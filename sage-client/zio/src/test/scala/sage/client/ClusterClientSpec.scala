@@ -31,13 +31,14 @@ class ClusterClientSpec extends munit.FunSuite {
 
   private val nodeA    = Node("a", 6379)
   private val nodeB    = Node("b", 6379)
+  private val nodeR    = Node("r", 6379)
   private val nodeDead = Node("dead", 6379)
 
   private def subscribed(kind: String, channel: String): Frame =
     Frame.Push(Vector(bulk(kind), bulk(channel), Frame.Integer(1)))
 
   /**
-    * A cluster of fake per-node transports. `behaviour` scripts each node's reply to a written command (HELLO and CLUSTER SLOTS are
+    * A cluster of fake per-node transports. `behaviour` scripts each node's reply to a written command (HELLO and the other setup commands are
     * answered here); `written(node)` exposes what reached that node so routing can be asserted.
     */
   final private class Fixture(
@@ -139,9 +140,6 @@ class ClusterClientSpec extends munit.FunSuite {
     def slotsCalls = nodes.map(node => fixture.written(node).count(_.contains("CLUSTER"))).sum
     await(s"expected a second CLUSTER SLOTS, saw $slotsCalls")(slotsCalls >= 2)
   }
-
-  private def awaitAtLeast(counter: java.util.concurrent.atomic.AtomicInteger, target: Int, clue: String): Unit =
-    await(s"$clue (saw ${counter.get()}, wanted $target)")(counter.get() >= target)
 
   private def wholeClusterOn(node: Node): Frame = Replies.clusterSlots((node, 0, Slot.Count - 1))
 
@@ -638,11 +636,8 @@ class ClusterClientSpec extends munit.FunSuite {
 
   test("a warmed read-only pipeline under ReadFrom.Replica dispatches inline, with no zero-delay scheduler hop") {
     val counting  = new CountingScheduler
-    val nodeR     = Node("r", 6379)
-    def slots     =
-      Replies.clusterShard(nodeA, nodeR)
     val behaviour = (_: Node, text: String) =>
-      if (text.contains("CLUSTER")) Seq(slots)
+      if (text.contains("CLUSTER")) Seq(Replies.clusterShard(nodeA, nodeR))
       else if (text.contains("READONLY")) Seq(Frame.SimpleString("OK"))
       else Seq(bulk("v1"), bulk("v2"))
     val fixture   = new Fixture(behaviour, Vector(nodeA), readFrom = ReadFrom.Replica, scheduler = counting)
@@ -915,15 +910,12 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("a broadcast leg surfaces a CLUSTERDOWN instead of retrying the node that may no longer be a master") {
-    val clusterCalls = new java.util.concurrent.atomic.AtomicInteger(0)
-    val behaviour    = (node: Node, text: String) =>
-      if (text.contains("CLUSTER")) {
-        clusterCalls.incrementAndGet()
-        Seq(splitCluster)
-      } else if (text.contains("SCRIPT"))
+    val behaviour = (node: Node, text: String) =>
+      if (text.contains("CLUSTER")) Seq(splitCluster)
+      else if (text.contains("SCRIPT"))
         Seq(if (node == nodeB) Frame.SimpleError("CLUSTERDOWN The cluster is down") else bulk("sha1"))
       else Seq(Frame.SimpleString("OK"))
-    val fixture      = new Fixture(behaviour, Vector(nodeA))
+    val fixture   = new Fixture(behaviour, Vector(nodeA))
 
     fixture.live.run(Scripting.scriptLoad("return 1")).unsafeRun.failed.map { error =>
       assert(
@@ -931,12 +923,11 @@ class ClusterClientSpec extends munit.FunSuite {
         s"the refusal must reach the caller intact, not as a NotConnected from a retry: $error"
       )
       assertEquals(fixture.written(nodeB).count(_.contains("SCRIPT")), 1, "a cluster-wide refusal must not be retried on the node that gave it")
-      awaitAtLeast(clusterCalls, 2, "a cluster-wide refusal must refresh the topology")
+      awaitRefreshed(fixture, nodeA, nodeB)
     }
   }
 
   test("under ReplicaPreferred a replica answering MASTERDOWN falls through to the master") {
-    val nodeR                   = Node("r", 6379)
     def slotsWithReplica: Frame =
       Replies.clusterShard(nodeA, nodeR)
     val behaviour               = (node: Node, text: String) =>
@@ -953,11 +944,11 @@ class ClusterClientSpec extends munit.FunSuite {
     }
   }
 
-  private def masterRefusesFirstGet(replica: Node): (Node, String) => Seq[Frame] = {
+  private def masterRefusesFirstGet: (Node, String) => Seq[Frame] = {
     val refused = new java.util.concurrent.atomic.AtomicBoolean(false)
     (node: Node, text: String) =>
-      if (text.contains("CLUSTER")) Seq(Replies.clusterShard(nodeA, replica))
-      else if (node == replica && text.contains("GET")) Seq(bulk("from-replica"))
+      if (text.contains("CLUSTER")) Seq(Replies.clusterShard(nodeA, nodeR))
+      else if (node == nodeR && text.contains("GET")) Seq(bulk("from-replica"))
       else if (text.contains("GET")) {
         val get = if (refused.compareAndSet(false, true)) Frame.SimpleError("TRYAGAIN rehashing") else bulk("from-master")
         if (text.contains("SET")) Seq(Frame.SimpleString("OK"), get) else Seq(get)
@@ -965,8 +956,7 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("an uncached cluster cached() read retried after TRYAGAIN stays on the master") {
-    val nodeR   = Node("r", 6379)
-    val fixture = new Fixture(masterRefusesFirstGet(nodeR), Vector(nodeA), readFrom = ReadFrom.ReplicaPreferred)
+    val fixture = new Fixture(masterRefusesFirstGet, Vector(nodeA), readFrom = ReadFrom.ReplicaPreferred)
 
     fixture.live.cached(Strings.get[String, String]("foo"), 1.minute).unsafeRun.map { result =>
       assertEquals(result, Some("from-master"))
@@ -975,8 +965,7 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("a mixed pipeline position retried after TRYAGAIN stays on the master") {
-    val nodeR   = Node("r", 6379)
-    val fixture = new Fixture(masterRefusesFirstGet(nodeR), Vector(nodeA), readFrom = ReadFrom.ReplicaPreferred)
+    val fixture = new Fixture(masterRefusesFirstGet, Vector(nodeA), readFrom = ReadFrom.ReplicaPreferred)
 
     fixture.live.pipeline((Strings.set("foo", "v"), Strings.get[String, String]("foo"))).unsafeRun.map { case (_, read) =>
       assertEquals(read, Some("from-master"))
@@ -987,15 +976,13 @@ class ClusterClientSpec extends munit.FunSuite {
   /**
     * A shard whose replica's socket dies with the read already written, so its reply fails as `ConnectionLost(mayHaveExecuted = true)`.
     */
-  private def replicaDiesMidRead(readFrom: ReadFrom, replica: Node): Fixture = {
-    val slots            =
-      Replies.clusterShard(nodeA, replica)
+  private def replicaDiesMidRead(readFrom: ReadFrom): Fixture = {
     var fixture: Fixture = null
     val behaviour        = (node: Node, text: String) =>
-      if (text.contains("CLUSTER")) Seq(slots)
+      if (text.contains("CLUSTER")) Seq(Replies.clusterShard(nodeA, nodeR))
       else if (text.contains("GET"))
-        if (node == replica) {
-          fixture.drop(replica)
+        if (node == nodeR) {
+          fixture.drop(nodeR)
           Seq.empty
         } else Seq(bulk("from-master"))
       else Seq(Frame.SimpleString("OK"))
@@ -1004,8 +991,7 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("under ReplicaPreferred a read whose connection dies mid-flight falls through to the master") {
-    val nodeR   = Node("r", 6379)
-    val fixture = replicaDiesMidRead(ReadFrom.ReplicaPreferred, nodeR)
+    val fixture = replicaDiesMidRead(ReadFrom.ReplicaPreferred)
 
     fixture.live.run(Strings.get[String, String]("foo")).unsafeRun.map { result =>
       assertEquals(result, Some("from-master"))
@@ -1014,8 +1000,7 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("a read whose connection dies mid-flight on its last candidate fails without re-running the command") {
-    val nodeR   = Node("r", 6379)
-    val fixture = replicaDiesMidRead(ReadFrom.Replica, nodeR)
+    val fixture = replicaDiesMidRead(ReadFrom.Replica)
 
     fixture.live.run(Strings.get[String, String]("foo")).unsafeRun.failed.map { error =>
       assert(error.isInstanceOf[ConnectionLost], s"a command that may have executed must surface its loss, not a re-dispatch: $error")
@@ -1024,7 +1009,6 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("under a strict Replica policy a replica answering MASTERDOWN fails the read rather than reaching the master") {
-    val nodeR                   = Node("r", 6379)
     def slotsWithReplica: Frame =
       Replies.clusterShard(nodeA, nodeR)
     val behaviour               = (node: Node, text: String) =>
@@ -1042,7 +1026,6 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("under a strict Replica policy a replica answering ASK fails the read and its pipeline instead of reaching the importing master") {
-    val nodeR     = Node("r", 6379)
     val ask       = Frame.SimpleError(s"ASK ${Slot.of(Bytes.utf8("foo")).value} ${nodeB.host}:${nodeB.port}")
     val behaviour = (node: Node, text: String) =>
       if (text.contains("CLUSTER")) Seq(Replies.clusterShard(nodeA, nodeR))
@@ -1063,7 +1046,6 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("under a Replica policy an eligible read routes to the shard's replica, which gets READONLY at setup") {
-    val nodeR                   = Node("r", 6379)
     // CLUSTER SLOTS lists nodeR as nodeA's replica for the whole keyspace
     def slotsWithReplica: Frame =
       Replies.clusterShard(nodeA, nodeR)
@@ -1082,12 +1064,9 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("a replica read's MOVED adopts a topology even with no budget to follow it") {
-    val nodeR     = Node("r", 6379)
     val moved     = new java.util.concurrent.atomic.AtomicBoolean(true)
-    def slots     =
-      Replies.clusterShard(nodeA, nodeR)
     val behaviour = (node: Node, text: String) =>
-      if (text.contains("CLUSTER")) Seq(slots)
+      if (text.contains("CLUSTER")) Seq(Replies.clusterShard(nodeA, nodeR))
       else if (text.contains("READONLY")) Seq(Frame.SimpleString("OK"))
       else if (node == nodeR && moved.get()) Seq(Frame.SimpleError(s"MOVED 12182 ${nodeB.host}:${nodeB.port}"))
       else Seq(bulk("value"))
@@ -1104,10 +1083,8 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("under a Replica policy a write still goes to the master") {
-    val nodeR     = Node("r", 6379)
-    def slots     =
-      Replies.clusterShard(nodeA, nodeR)
-    val behaviour = (_: Node, text: String) => if (text.contains("CLUSTER")) Seq(slots) else Seq(Frame.SimpleString("OK"))
+    val behaviour =
+      (_: Node, text: String) => if (text.contains("CLUSTER")) Seq(Replies.clusterShard(nodeA, nodeR)) else Seq(Frame.SimpleString("OK"))
     val fixture   = new Fixture(behaviour, Vector(nodeA), readFrom = ReadFrom.Replica)
 
     fixture.live.run(Strings.set[String, String]("foo", "bar")).unsafeRun.map { _ =>
@@ -1300,17 +1277,6 @@ class ClusterClientSpec extends munit.FunSuite {
     }
   }
 
-  test("a persistent TRYAGAIN surfaces the original error after exhausting retries") {
-    val behaviour = (_: Node, text: String) =>
-      if (text.contains("CLUSTER")) Seq(wholeClusterOn(nodeA))
-      else Seq(Frame.SimpleError("TRYAGAIN Multiple keys request during rehashing of slot"))
-    val fixture   = new Fixture(behaviour, Vector(nodeA))
-
-    fixture.live.run(Strings.get[String, String]("foo")).unsafeRun.failed.map { error =>
-      assert(error.isInstanceOf[ServerError] && error.asInstanceOf[ServerError].code == "TRYAGAIN", s"unexpected error: $error")
-    }
-  }
-
   test("a command that exhausts its TRYAGAIN retries is routed once, to the node that refused it") {
     val behaviour = (_: Node, text: String) =>
       if (text.contains("CLUSTER")) Seq(wholeClusterOn(nodeA))
@@ -1319,6 +1285,7 @@ class ClusterClientSpec extends munit.FunSuite {
     val fixture   = new Fixture(behaviour, Vector(nodeA), events = Events(Vector.empty, Some(tracer)))
 
     fixture.live.run(Strings.get[String, String]("foo")).unsafeRun.failed.map { error =>
+      assert(error.isInstanceOf[ServerError] && error.asInstanceOf[ServerError].code == "TRYAGAIN", s"unexpected error: $error")
       assertEquals(
         tracer.log.synchronized(tracer.log.toVector),
         Vector("start:GET", s"routed:${nodeA.host}:${nodeA.port}", s"settled:Failed($error)")
@@ -1480,10 +1447,8 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("a cross-slot MGET routes slot groups independently to their owners") {
-    val keyA      = "{a}"
-    val keyB      = "{b}"
     val behaviour = (node: Node, text: String) =>
-      if (text.contains("CLUSTER")) Seq(splitOn(Slot.of(Bytes.utf8(keyB)).value))
+      if (text.contains("CLUSTER")) Seq(splitOn(slotB))
       else Seq(Frame.Array(Vector(bulk(node.host))))
     val fixture   = new Fixture(behaviour, Vector(nodeA))
 
@@ -1495,10 +1460,8 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("a command that ran on several nodes reports no node: a cross-slot MGET and a broadcast leave the span unrouted") {
-    val keyA      = "{a}"
-    val keyB      = "{b}"
     val behaviour = (node: Node, text: String) =>
-      if (text.contains("CLUSTER")) Seq(splitOn(Slot.of(Bytes.utf8(keyB)).value))
+      if (text.contains("CLUSTER")) Seq(splitOn(slotB))
       else if (text.contains("DBSIZE")) Seq(Frame.Integer(1))
       else Seq(Frame.Array(Vector(bulk(node.host))))
     val tracer    = new RecordingTracer
@@ -1515,10 +1478,8 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("a cross-slot MGET fails as a whole when one slot group fails") {
-    val keyA      = "{a}"
-    val keyB      = "{b}"
     val behaviour = (node: Node, text: String) =>
-      if (text.contains("CLUSTER")) Seq(splitOn(Slot.of(Bytes.utf8(keyB)).value))
+      if (text.contains("CLUSTER")) Seq(splitOn(slotB))
       else if (node == nodeB) Seq(Frame.SimpleError("ERR subgroup unavailable"))
       else Seq(Frame.Array(Vector(bulk("ok"))))
     val fixture   = new Fixture(behaviour, Vector(nodeA))
@@ -1531,8 +1492,6 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("a cross-slot MGET rejects a subgroup reply with the wrong positional length") {
-    val keyA      = "{a}"
-    val keyB      = "{b}"
     val behaviour = (_: Node, text: String) =>
       if (text.contains("CLUSTER")) Seq(wholeClusterOn(nodeA))
       else if (text.contains(keyA)) Seq(Frame.Array(Vector.empty))
@@ -1545,9 +1504,6 @@ class ClusterClientSpec extends munit.FunSuite {
   }
 
   test("a cross-slot MGET follows a redirect for only the affected slot group") {
-    val keyA      = "{a}"
-    val keyB      = "{b}"
-    val slotB     = Slot.of(Bytes.utf8(keyB)).value
     val behaviour = (node: Node, text: String) =>
       if (text.contains("CLUSTER")) Seq(wholeClusterOn(nodeA))
       else if (node == nodeA && text.contains(keyB)) Seq(Frame.SimpleError(s"MOVED $slotB b:6379"))
@@ -2305,7 +2261,6 @@ class ClusterClientSpec extends munit.FunSuite {
     fixture.live.subscribeChannels[String]("news").unsafeRun.map { _ =>
       assertEquals(classicSubscribes, 1, "initial classic subscribe did not reach the master")
       // The master drops the classic connection, and HELLO fails during the first replacement attempt.
-      // Earlier behavior ignored this failure and left the subscription inactive. The manager must retry until it attaches again.
       fixture.flakyHello += nodeA
       fixture.dropClassicConn()
       // the failed establish retries after a backoff, once HELLO succeeds again

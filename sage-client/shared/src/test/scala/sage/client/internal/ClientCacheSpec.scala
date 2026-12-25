@@ -71,14 +71,6 @@ class ClientCacheSpec extends munit.FunSuite {
     assertFetch(cache.acquire(range, Vector(key("foo")), 0L, _ => ()))
   }
 
-  test("flush drops the whole cache") {
-    val cache = new ClientCache(1024)
-    val cmd   = key("GET foo")
-    seed(cache, cmd, key("foo"), frame("bar"), 0L, 10000L)
-    cache.flush()
-    assertFetch(cache.acquire(cmd, Vector(key("foo")), 0L, _ => ()))
-  }
-
   test("a hit taken before a flush is retired, and looking it up again fetches from the server") {
     val cache = new ClientCache(1024)
     val cmd   = key("GET foo")

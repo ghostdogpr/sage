@@ -81,7 +81,7 @@ class RedisArraysSuite extends ServerSuite(Images.redis) {
       assertEquals(info.count, 4L)
       assertEquals(info.len, 101L)
       assertEquals(full.count, 4L)
-      assert(full.sparseSlices.forall(_ >= 0L))
+      assertEquals(full.sparseSlices, Some(1L))
     }
   }
 }

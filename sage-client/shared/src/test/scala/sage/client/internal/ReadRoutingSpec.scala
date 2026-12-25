@@ -171,16 +171,7 @@ class ReadRoutingSpec extends munit.FunSuite {
     fixture.close()
   }
 
-  test("pickOne answers the first live candidate, without offloading") {
-    val fixture = new Fixture()
-    fixture.establish(r1)
-    val picked  = new AtomicReference[Option[ReadRouting.Picked]]()
-    fixture.reads.pickOne(Vector(r1), m)(picked.set)
-    assertEquals(picked.get(), Some(ReadRouting.Picked(r1, fixture.replicaPool.existing(r1), Vector.empty)))
-    fixture.close()
-  }
-
-  test("pickOne returns the candidates after the selected node") {
+  test("pickOne answers the first live candidate and the candidates after it, without offloading") {
     val fixture = new Fixture()
     fixture.establish(r1)
     fixture.establish(r2)

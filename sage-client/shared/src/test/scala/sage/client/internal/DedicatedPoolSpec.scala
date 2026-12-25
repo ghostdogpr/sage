@@ -25,14 +25,9 @@ class DedicatedPoolSpec extends munit.FunSuite {
     isLive: () => Boolean = () => true,
     config: DedicatedPoolConfig = DedicatedPoolConfig()
   ): (DedicatedPool, ManualScheduler, mutable.ArrayBuffer[FakeTransport]) = {
-    val scheduler                                       = new ManualScheduler
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val transport = new FakeTransport(onFrame, onClosed, respond)
-      transports += transport
-      transport
-    }
-    val pool                                            = new DedicatedPool(factory, Replies.helloOnly, scheduler, isLive, config, 1000L)
+    val scheduler             = new ManualScheduler
+    val (factory, transports) = ScriptedTransport.recording(respond)
+    val pool                  = new DedicatedPool(factory, Replies.helloOnly, scheduler, isLive, config, 1000L)
     (pool, scheduler, transports)
   }
 
@@ -440,13 +435,8 @@ class DedicatedPoolSpec extends munit.FunSuite {
   }
 
   test("a dropped queued command marks the connection dead before failing the work, so the pool cannot recycle it") {
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val t = new FakeTransport(onFrame, onClosed, replyWith(Nil))
-      transports += t
-      t
-    }
-    val conn                                            = new DedicatedConnection(factory, new ManualScheduler)
+    val (factory, transports) = ScriptedTransport.recording(replyWith(Nil))
+    val conn                  = new DedicatedConnection(factory, new ManualScheduler)
     conn.handshake(Replies.helloOnly, 1000L)
     transports.head.autoWrite = false // keep the command in the queue so transport teardown reports it as unsent
 
@@ -604,15 +594,10 @@ class DedicatedPoolSpec extends munit.FunSuite {
   }
 
   test("a parked acquire is woken to fail fast NotConnected when the multiplexed connection loses liveness") {
-    val scheduler                                       = new ManualScheduler
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val t = new FakeTransport(onFrame, onClosed, replyWith(Nil))
-      transports += t
-      t
-    }
-    val config                                          = DedicatedPoolConfig(maxConnections = 1, acquireTimeout = 10.seconds, idleTimeout = Duration.Inf)
-    val connection                                      = new MultiplexedConnection(
+    val scheduler             = new ManualScheduler
+    val (factory, transports) = ScriptedTransport.recording(replyWith(Nil))
+    val config                = DedicatedPoolConfig(maxConnections = 1, acquireTimeout = 10.seconds, idleTimeout = Duration.Inf)
+    val connection            = new MultiplexedConnection(
       factory,
       scheduler,
       SageConfig(
@@ -625,7 +610,7 @@ class DedicatedPoolSpec extends munit.FunSuite {
       ),
       MultiplexedConnection.NodeRole.Master
     ).start()
-    val pool                                            = connection.pool
+    val pool                  = connection.pool
 
     val held = pool.acquireForTransaction()
 

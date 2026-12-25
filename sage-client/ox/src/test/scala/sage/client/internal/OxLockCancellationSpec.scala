@@ -1,6 +1,6 @@
 package sage.client.internal
 
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
+import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.*
@@ -21,13 +21,12 @@ class OxLockCancellationSpec extends LockCancellationSpec {
 
   test("a body control exception ends the scope and releases ownership") {
     val released = new AtomicBoolean(false)
-    val renewals = new AtomicInteger(0)
     val failure  = new ControlThrowable {}
     CIO.deferLift {
       val caught =
         try {
           ox.timeoutOption(2.seconds) {
-            tryWithLock(runner(released, renewals, false), 300.millis)(CIO.defer(throw failure)).lower
+            tryWithLock(runner(released, false), 300.millis)(CIO.defer(throw failure)).lower
           }
           None
         } catch {

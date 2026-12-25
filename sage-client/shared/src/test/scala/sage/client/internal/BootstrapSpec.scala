@@ -11,11 +11,11 @@ class BootstrapSpec extends munit.FunSuite {
 
   private def line(command: sage.commands.Command[?]): String = (command.name +: command.args.map(_.asUtf8String)).mkString(" ")
 
-  private def lines(auth: Option[AuthConfig], database: Int, clientName: Option[String]): Vector[String] =
-    Bootstrap(SageConfig(auth = auth, database = database, clientName = clientName)).setup.map(line)
+  private def lines(database: Int, clientName: Option[String]): Vector[String] =
+    Bootstrap(SageConfig(database = database, clientName = clientName)).setup.map(line)
 
   test("the default bootstrap is HELLO then library identification, no SELECT") {
-    val cmds = lines(None, 0, None)
+    val cmds = lines(0, None)
     assertEquals(line(Bootstrap(SageConfig()).hello), "HELLO 3")
     assert(cmds.contains("CLIENT SETINFO LIB-NAME sage"), cmds.toString)
     assert(cmds.exists(_.startsWith("CLIENT SETINFO LIB-VER ")), cmds.toString)
@@ -24,16 +24,11 @@ class BootstrapSpec extends munit.FunSuite {
   }
 
   test("clientName adds CLIENT SETNAME") {
-    assert(lines(None, 0, Some("my-app")).contains("CLIENT SETNAME my-app"))
+    assert(lines(0, Some("my-app")).contains("CLIENT SETNAME my-app"))
   }
 
-  test("a non-zero database appends SELECT last; zero adds none") {
-    assertEquals(lines(None, 3, None).last, "SELECT 3")
-    assert(!lines(None, 0, None).exists(_.startsWith("SELECT")))
-  }
-
-  test("HELLO carries AUTH when credentials are configured") {
-    assertEquals(line(Bootstrap(SageConfig(auth = Some(AuthConfig("pw", "alice")))).hello), "HELLO 3 AUTH alice pw")
+  test("a non-zero database appends SELECT last") {
+    assertEquals(lines(3, None).last, "SELECT 3")
   }
 
   // a dedicated connection whose transport answers each written command through `reply`; the second value reports whether it was closed

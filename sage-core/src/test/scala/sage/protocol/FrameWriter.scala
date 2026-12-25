@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 
 import sage.Bytes
+import sage.codec.Doubles
 
 /**
   * Test oracle: the parser's dual, for round-trip properties. Production code never writes frames.
@@ -25,7 +26,7 @@ object FrameWriter {
       case Frame.Array(elements)               => writeAggregate('*', elements, out)
       case Frame.Null                          => writeLine('_', "", out)
       case Frame.Bool(value)                   => writeLine('#', if (value) "t" else "f", out)
-      case Frame.Double(value)                 => writeLine(',', formatDouble(value), out)
+      case Frame.Double(value)                 => writeLine(',', Doubles.format(value), out)
       case Frame.BigNumber(value)              => writeLine('(', value.toString, out)
       case Frame.BulkError(value)              => writeBulk('!', value, out)
       case Frame.VerbatimString(format, value) =>
@@ -79,10 +80,4 @@ object FrameWriter {
     out.write('\r')
     out.write('\n')
   }
-
-  private def formatDouble(value: scala.Double): String =
-    if (value == java.lang.Double.POSITIVE_INFINITY) "inf"
-    else if (value == java.lang.Double.NEGATIVE_INFINITY) "-inf"
-    else if (value.isNaN) "nan"
-    else value.toString
 }

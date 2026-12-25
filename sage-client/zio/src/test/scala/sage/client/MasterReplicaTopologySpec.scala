@@ -120,18 +120,12 @@ class MasterReplicaTopologySpec extends munit.FunSuite {
     private def kill(node: Node): Unit =
       transports.asScala.toVector.collect { case (`node`, transport) => transport }.foreach(_.close())
 
-    def readsServedBy(node: Node): Int =
-      transports.asScala.toVector.collect { case (`node`, transport) =>
-        transport.written.count(_.asUtf8String.contains("ZSCORE"))
-      }.sum
+    def readsServedBy(node: Node): Int = wrote(node, "ZSCORE")
 
     def wrote(node: Node, token: String): Int =
       transports.asScala.toVector.collect { case (`node`, transport) => transport.written.count(_.asUtf8String.contains(token)) }.sum
 
-    def lockConfirmations(node: Node): Int =
-      transports.asScala.toVector.collect { case (`node`, transport) =>
-        transport.written.count(_.asUtf8String.contains("WAIT"))
-      }.sum
+    def lockConfirmations(node: Node): Int = wrote(node, "WAIT")
 
     def read(): Long =
       scala.concurrent.Await.result(live.run(readCommand).unsafeRun, 10.seconds)

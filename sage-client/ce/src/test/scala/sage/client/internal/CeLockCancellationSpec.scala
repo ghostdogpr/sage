@@ -1,6 +1,6 @@
 package sage.client.internal
 
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
+import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.concurrent.duration.*
 
@@ -54,7 +54,7 @@ class CeLockCancellationSpec extends LockCancellationSpec {
   test("a body that cancels itself still releases the lock") {
     val released = new AtomicBoolean(false)
     val body     = CIO.lift(IO.canceled *> IO.never[Unit])
-    val check    = tryWithLock(runner(released, new AtomicInteger(0), false), 300.millis)(body).lower.start.flatMap(_.join).map { outcome =>
+    val check    = tryWithLock(runner(released, false), 300.millis)(body).lower.start.flatMap(_.join).map { outcome =>
       outcome match {
         case Outcome.Canceled() => ()
         case other              => fail(s"expected cancellation, got $other")

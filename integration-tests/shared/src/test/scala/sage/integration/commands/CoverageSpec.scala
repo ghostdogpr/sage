@@ -47,20 +47,12 @@ class CoverageSpec extends ContainerClient with TestContainersForAll {
         val serverUnion =
           (redisListing ++ valkeyListing ++ bundleListing).filterNot(name => name.contains(' ') && !name.startsWith("JSON.") && !implemented(name))
         assertExactPartition(serverUnion, implemented, Coverage.skipped.keySet)
-        report("redis", redisListing)
-        report("valkey", valkeyListing)
 
         val (redisJson, valkeyJson) = (json(redisListing), json(bundleListing))
         assertEquals(redisJson -- valkeyJson, Coverage.redisOnly, "Redis-only JSON commands drifted from the acknowledged set")
         assertEquals(valkeyJson -- redisJson, json(serverUnion).filter(_.startsWith("JSON.DEBUG ")), "only valkey-json lists JSON.DEBUG subcommands")
       }
   }
-
-  private def report(server: String, names: Set[String]): Unit =
-    println(
-      s"[coverage] $server: ${names.size} commands, ${names.intersect(implemented).size} implemented, " +
-        s"${names.intersect(Coverage.skipped.keySet).size} skipped"
-    )
 
   private def listing(config: SageConfig): CIO[Set[String]] =
     connectAndUse(config) { client =>
