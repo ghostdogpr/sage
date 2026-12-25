@@ -14,7 +14,7 @@ val zioVersion        = "2.1.28"
 val catsEffectVersion = "3.7.1"
 val fs2Version        = "3.16.0"
 val oxVersion         = "1.1.3"
-val pekkoVersion      = "2.0.0"
+val pekkoVersion      = "2.1.0"
 
 // These competing clients are development-only baselines for the runtime benchmarks. See benchmarks/README.md.
 val zioRedisVersion   = "1.2.1"
