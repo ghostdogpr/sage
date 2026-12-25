@@ -2,7 +2,7 @@
 
 These runnable examples cover every Sage backend. They use plain blocking calls with the direct client, Ox direct style, ZIO `Task`, Cats Effect `IO`, Kyo computations, or Pekko `Future` and Pekko Streams. The build does not publish this module, but CI compiles it.
 
-Import `sage.*` for commands and connection configuration. Import `sage.<backend>.*` for the client.
+Import `sage.*` for commands and connection configuration. Import `sage.backend.*` for the client.
 
 ## Layout
 
@@ -16,7 +16,7 @@ kyo/      …Example.scala + Tour   the Kyo tour
 pekko/    …Example.scala + Tour   the Pekko tour (scala.concurrent.Future + Pekko Streams)
 ```
 
-Each backend's `Tour` is a runnable entry point. It constructs the client with `use` for the direct client, which closes the client when its block returns, a `scoped` value for Ox or Kyo, a ZIO `layer`, a Cats Effect `resource`, or Pekko `connect` with an explicit `close` and a typed `ActorSystem`. Each tour runs commands from several families, a pipeline, a `WATCH` transaction, classic pub/sub, and a cached read. The `...Example` objects contain the individual snippets used by the tour.
+Each backend's `Tour` is a runnable entry point. It constructs the client with `use` for the direct client, which closes the client when its block returns, a `scoped` value for Ox or Kyo, a ZIO `layer`, a Cats Effect `resource`, or Pekko `use`, which needs a typed `ActorSystem` and closes the client when its `Future` completes. Each tour runs commands from several families, a pipeline, a `WATCH` transaction, classic pub/sub, and a cached read. The `...Example` objects contain the individual snippets used by the tour.
 
 ## Running the tours
 
@@ -33,7 +33,7 @@ sbt examplesDirect/run
 sbt examplesOx/run
 sbt examplesZio/run
 sbt examplesCe/run
-sbt exampleKyo
+sbt examplesKyo/run
 sbt examplesPekko/run
 ```
 

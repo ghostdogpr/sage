@@ -5,7 +5,7 @@ import scala.concurrent.duration.*
 import sage.Bytes
 import sage.SageException.DecodeError
 import sage.codec.{KeyCodec, ValueCodec}
-import sage.commands.Args.Replace
+import sage.commands.Args.{Flush, Kill, Load, Replace}
 import sage.commands.KeyArgs.ScriptVerb
 import sage.protocol.Frame
 
@@ -50,10 +50,7 @@ final case class FunctionStats(runningScript: Option[RunningScript], engines: Ma
   */
 private[sage] object Functions {
 
-  private val Load        = Bytes.utf8("LOAD")
   private val Delete      = Bytes.utf8("DELETE")
-  private val Flush       = Bytes.utf8("FLUSH")
-  private val Kill        = Bytes.utf8("KILL")
   private val Dump        = Bytes.utf8("DUMP")
   private val Restore     = Bytes.utf8("RESTORE")
   private val List        = Bytes.utf8("LIST")

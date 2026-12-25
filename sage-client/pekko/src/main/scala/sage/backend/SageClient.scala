@@ -66,7 +66,7 @@ extension [K](client: Client[Future, K])(using @unused ev: KeyCodec[K]) {
     pagedSource(Paged.scanKey(client.runner)(cursor => SortedSets.zScan[K, V](key, cursor, pattern, count)))
 
   /**
-    * Lazily pages an entire stream by range, batching `XRANGE` and advancing past the last id each page. Stops when a page comes back empty.
+    * Lazily pages an entire stream by range, batching `XRANGE` and advancing past the last id each page. Stops at a page shorter than `batch`.
     */
   def xRangeAll[F: KeyCodec, V: ValueCodec](
     key: K,

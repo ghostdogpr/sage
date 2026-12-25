@@ -118,7 +118,7 @@ private[client] object Events {
         val span =
           try t.onCommand(command)
           catch { case NonFatal(_) => CommandSpan.noop }
-        routeToServerNode(events, span)
+        events.serverNode.foreach(routeSpan(span, _))
         span
       case None    => CommandSpan.noop
     }
@@ -202,12 +202,6 @@ private[client] object Events {
     callback match {
       case emit: CommandEmit[?] => emit.abandon(error)
       case _                    => ()
-    }
-
-  private def routeToServerNode(events: Events, span: CommandSpan): Unit =
-    events.serverNode match {
-      case Some(node) => routeSpan(span, node)
-      case None       => ()
     }
 
   def routeSpan(span: CommandSpan, node: Node): Unit =

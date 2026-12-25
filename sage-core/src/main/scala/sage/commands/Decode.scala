@@ -328,19 +328,16 @@ private[commands] object Decode {
     case bulk: Frame.BulkString => double(bulk).map(Some(_))
   }
 
-  private def memberScore[V](using ValueCodec[V]): Frame => Either[DecodeError, (V, Double)] =
-    array2(value[V], double, "member/score pair")(_ -> _)
-
   // ZRANGE WITHSCORES, ZPOPMIN with a count, and similar replies nest each pair under RESP3 and are flat under RESP2. ZMPOP nests under both.
   def scoredMembers[V](using ValueCodec[V]): Frame => Either[DecodeError, Vector[(V, Double)]] =
     pairsOf("array of member/score pairs", "member/score pair")(pair(value[V], double))
 
   // ZPOPMIN/ZPOPMAX without a count: a flat [member, score] under both protocols, or an empty array when the key is absent
   def optionalScoredMember[V](using ValueCodec[V]): Frame => Either[DecodeError, Option[(V, Double)]] = {
-    case Frame.Null                      => Right(None)
-    case Frame.Array(Vector())           => Right(None)
-    case arr @ Frame.Array(Vector(_, _)) => memberScore[V](arr).map(Some(_))
-    case other                           => Left(DecodeError("member/score pair or empty array", Frame.describe(other)))
+    case Frame.Null                         => Right(None)
+    case Frame.Array(Vector())              => Right(None)
+    case Frame.Array(Vector(member, score)) => pair(value[V], double)(member, score).map(Some(_))
+    case other                              => Left(DecodeError("member/score pair or empty array", Frame.describe(other)))
   }
 
   // ZSCAN's items are a flat member, score, member, score array with scores as bulk strings, not RESP3 doubles

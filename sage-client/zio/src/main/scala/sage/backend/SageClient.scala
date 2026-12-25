@@ -72,7 +72,7 @@ extension [K](client: Client[IO[SageException, *], K])(using @unused ev: KeyCode
     CStream.unfold[S, Vector[A]](pages.init)(pages.step).flatMap(items => CStream.init(items)).lower.refineToOrDie[SageException]
 
   /**
-    * Lazily pages an entire stream by range, batching `XRANGE` and advancing past the last id each page. Stops when a page comes back empty.
+    * Lazily pages an entire stream by range, batching `XRANGE` and advancing past the last id each page. Stops at a page shorter than `batch`.
     */
   def xRangeAll[F: KeyCodec, V: ValueCodec](
     key: K,
@@ -172,12 +172,7 @@ extension [K](client: Client[IO[SageException, *], K])(using @unused ev: KeyCode
   private def scopedStreamOf[A](
     open: IO[SageException, Subscription[IO[SageException, *], A]]
   ): ZIO[Scope, SageException, ZStream[Any, SageException, A]] =
-    ZIO.acquireRelease(open)(_.close.ignore).map { sub =>
-      ZStream.repeatZIOOption(sub.next.mapError(Some(_)).flatMap {
-        case Some(a) => ZIO.succeed(a)
-        case None    => ZIO.fail(None)
-      })
-    }
+    ZIO.acquireRelease(open)(_.close.ignore).map(sub => ZStream.repeatZIOOption(sub.next.some))
 }
 
 object SageClient {

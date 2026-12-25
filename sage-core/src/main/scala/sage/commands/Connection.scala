@@ -30,9 +30,6 @@ private[sage] object Connection {
   val clientCachingYes: Command[Unit] =
     Command("CLIENT", keyIndices = Command.NoKeys, args = Vector("CACHING", "YES").map(Bytes.utf8), decode = Decode.ok)
 
-  def isClientTracking(command: Command[?]): Boolean =
-    command.name == "CLIENT" && command.args.headOption.exists(_.asUtf8String == "TRACKING")
-
   def watch[K](first: K, rest: K*)(using KeyCodec[K]): Command[Unit] = KeyArgs.allKeys("WATCH", first +: rest.toVector, Decode.ok)
 
   def ping(message: Option[String] = None): Command[String] =
@@ -84,15 +81,7 @@ private[sage] object Connection {
 
   val clientId: Command[Long]        = Command("CLIENT", Command.NoKeys, Vector(Bytes.utf8("ID")), Decode.long)
   val clientGetName: Command[String] =
-    Command(
-      "CLIENT",
-      Command.NoKeys,
-      Vector(Bytes.utf8("GETNAME")),
-      Decode.shape("bulk string or null") {
-        case Frame.Null              => Right("")
-        case Frame.BulkString(bytes) => Right(bytes.asUtf8String)
-      }
-    )
+    Command("CLIENT", Command.NoKeys, Vector(Bytes.utf8("GETNAME")), Decode.optionalUtf8String).map(_.getOrElse(""))
   val clientInfo: Command[String]    = Command("CLIENT", Command.NoKeys, Vector(Bytes.utf8("INFO")), Decode.text)
   val clientList: Command[String]    = Command("CLIENT", Command.NoKeys, Vector(Bytes.utf8("LIST")), Decode.text)
   val clientGetRedir: Command[Long]  = Command("CLIENT", Command.NoKeys, Vector(Bytes.utf8("GETREDIR")), Decode.long)

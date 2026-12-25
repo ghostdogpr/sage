@@ -2,7 +2,7 @@ package sage.commands
 
 import sage.Bytes
 import sage.codec.{KeyCodec, Primitives}
-import sage.commands.Args.Get
+import sage.commands.Args.{And, Get, Or, Xor}
 
 /**
   * Whether a `BITCOUNT`/`BITPOS` range is measured in `Byte`s or `Bit`s.
@@ -61,9 +61,6 @@ enum BitFieldOp {
 
 private[sage] object Bitmaps {
 
-  private val And          = Bytes.utf8("AND")
-  private val Or           = Bytes.utf8("OR")
-  private val Xor          = Bytes.utf8("XOR")
   private val Not          = Bytes.utf8("NOT")
   private val SetWord      = Bytes.utf8("SET")
   private val IncrByWord   = Bytes.utf8("INCRBY")

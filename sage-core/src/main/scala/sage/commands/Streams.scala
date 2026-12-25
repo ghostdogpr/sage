@@ -7,7 +7,7 @@ import scala.concurrent.duration.FiniteDuration
 import sage.Bytes
 import sage.SageException.DecodeError
 import sage.codec.{KeyCodec, Primitives, ValueCodec}
-import sage.commands.Args.{Count, LimitWord}
+import sage.commands.Args.{Count, LimitWord, MaxLen}
 import sage.protocol.Frame
 
 /**
@@ -150,7 +150,6 @@ private[sage] object Streams {
   private val Dollar       = Bytes.utf8("$")
   private val Gt           = Bytes.utf8(">")
   private val NoMkStream   = Bytes.utf8("NOMKSTREAM")
-  private val MaxLenWord   = Bytes.utf8("MAXLEN")
   private val MinIdWord    = Bytes.utf8("MINID")
   private val Eq           = Bytes.utf8("=")
   private val Tilde        = Bytes.utf8("~")
@@ -449,7 +448,7 @@ private[sage] object Streams {
 
   private def thresholdArgs(threshold: TrimThreshold, operator: Bytes): Vector[Bytes] =
     threshold match {
-      case TrimThreshold.MaxLen(count) => Vector(MaxLenWord, operator, Args.long(count))
+      case TrimThreshold.MaxLen(count) => Vector(MaxLen, operator, Args.long(count))
       case TrimThreshold.MinId(id)     => Vector(MinIdWord, operator, id.wire)
     }
 

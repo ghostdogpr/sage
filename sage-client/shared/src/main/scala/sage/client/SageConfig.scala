@@ -89,8 +89,8 @@ final case class PubSubConfig(bufferSize: Int = 128)
 /**
   * Settings for client-side caching. When `enabled` is true, a multiplexed connection that negotiated RESP3 enables opt-in tracking during
   * bootstrap. A `cached` read can then return a local value. `maxBytes` limits the estimated retained size of each connection generation's
-  * cache. The cache evicts least-recently-used entries and skips values larger than the whole limit. Set `enabled = false` when an ACL or
-  * proxy permits `HELLO` and ordinary commands but denies `CLIENT TRACKING`. A `cached` call then reads from the server without caching.
+  * cache. The cache evicts least-recently-used entries and skips values larger than the whole limit. When `enabled` is false or the
+  * server denies `CLIENT TRACKING`, a `cached` call reads from the server without caching.
   */
 final case class CacheConfig(enabled: Boolean = true, maxBytes: Long = 64L * 1024 * 1024)
 
@@ -125,7 +125,7 @@ final case class ClusterConfig(
 )
 
 /**
-  * Master-replica tuning. `minRefreshInterval` limits role re-discovery (`ROLE`/`INFO replication`) to once per interval during a burst of
+  * Master-replica tuning. `minRefreshInterval` limits role re-discovery (`ROLE`) to once per interval during a burst of
   * `READONLY` replies, reconnects, or replica-preferred reads when no replica is known. `topologyRefreshInterval` also runs discovery on a
   * timer and is off by default. Polling can find a replica added while the known nodes remain healthy.
   */

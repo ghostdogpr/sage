@@ -7,7 +7,7 @@ import scala.concurrent.duration.FiniteDuration
 import sage.Bytes
 import sage.SageException.DecodeError
 import sage.codec.{KeyCodec, ValueCodec}
-import sage.commands.Args.{Get, Nx, Xx}
+import sage.commands.Args.{Get, Len, Nx, Xx}
 import sage.protocol.Frame
 
 /**
@@ -87,7 +87,6 @@ private[sage] object Strings {
 
   private val KeepTtl      = Bytes.utf8("KEEPTTL")
   private val Persist      = Bytes.utf8("PERSIST")
-  private val Len          = Bytes.utf8("LEN")
   private val Idx          = Bytes.utf8("IDX")
   private val MinMatchLen  = Bytes.utf8("MINMATCHLEN")
   private val WithMatchLen = Bytes.utf8("WITHMATCHLEN")

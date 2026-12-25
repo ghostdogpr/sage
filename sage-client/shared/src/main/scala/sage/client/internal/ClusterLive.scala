@@ -17,7 +17,6 @@ import sage.{Bytes, CommandSpan, SageEvent, SageException}
 import sage.SageException.{ConnectionLost, CrossSlot, DecodeError, InvalidArgument, NotConnected, ServerError, TimedOut, UnsupportedServer}
 import sage.client.{ClusterConfig, ReadFrom, SageConfig}
 import sage.cluster.{ClusterTopology, Node, NodeGroup, Redirect, RedirectKind, Route, Shard, Slot, SlotRange, SplitPlan}
-import sage.codec.KeyCodec
 import sage.commands.{Cluster, Command, Pipeline, Reply}
 import sage.protocol.Frame
 
@@ -290,7 +289,7 @@ final private[client] class ClusterLive(
       case Fault.Lost(false) | Fault.TryAgain | Fault.Unavailable(false) => retryBroadcast(node, command, error, attemptsLeft, settle)
       // a cluster-wide refusal may mean the selected masters are stale; refresh the topology, then return the error
       case Fault.Unavailable(true)                                       =>
-        refreshBeforeFailing()
+        refreshThrottle(force = true)
         settle(Failure(error))
       case fault                                                         =>
         if (fault.refreshPolicy != RefreshPolicy.Skip) triggerRefresh()
@@ -301,7 +300,7 @@ final private[client] class ClusterLive(
   private def retryBroadcast[B](node: Node, command: Command[B], error: Throwable, attemptsLeft: Int, settle: Try[B] => Unit): Unit = {
     val refreshFirst = refreshesFirst(error)
     if (attemptsLeft <= 0) {
-      if (refreshFirst) refreshBeforeFailing()
+      if (refreshFirst) refreshThrottle(force = true)
       settle(Failure(error))
     } else
       afterBackoff(attemptsLeft) {
@@ -351,7 +350,7 @@ final private[client] class ClusterLive(
     if (redirect.kind == RedirectKind.Ask && req.mode == ReplicaRead && config.readFrom == ReadFrom.Replica) {
       req.complete(Failure(NotConnected()))
     } else if (redirectsLeft <= 0) {
-      if (redirect.kind == RedirectKind.Moved) refreshBeforeFailing()
+      if (redirect.kind == RedirectKind.Moved) refreshThrottle(force = true)
       // Lock writes retry redirect faults within their lock budget after the topology refresh. Ordinary commands report the redirect limit.
       val failure = req.mode match {
         case Confirmed(_, _) => error
@@ -375,14 +374,9 @@ final private[client] class ClusterLive(
 
   // retry temporary refusals such as TRYAGAIN, LOADING, MASTERDOWN, and CLUSTERDOWN with bounded jitter
   private def onRetryable[A](req: Request[A], error: Throwable, redirectsLeft: Int): Unit = {
-    val refreshFirst = refreshesFirst(error)
-    if (redirectsLeft <= 0) {
-      if (refreshFirst) refreshBeforeFailing()
-      req.complete(Failure(error))
-    } else {
-      if (refreshFirst) refreshThrottle(force = true)
-      afterBackoff(redirectsLeft)(dispatch(req, redirectsLeft - 1))
-    }
+    if (refreshesFirst(error)) refreshThrottle(force = true)
+    if (redirectsLeft <= 0) req.complete(Failure(error))
+    else afterBackoff(redirectsLeft)(dispatch(req, redirectsLeft - 1))
   }
 
   private def refreshesFirst(error: Throwable): Boolean = Fault.categorize(error).refreshPolicy == RefreshPolicy.Forced
@@ -390,9 +384,6 @@ final private[client] class ClusterLive(
   // increase the jittered delay with each attempt to reduce request load during failover or migration
   private def afterBackoff(attemptsLeft: Int)(retry: => Unit): Unit =
     scheduler.afterBackoff(config.reconnect, (cluster.maxRedirects - attemptsLeft).max(0))(retry)
-
-  // refresh immediately before returning an error on paths where no later retry can trigger another refresh
-  private def refreshBeforeFailing(): Unit = refreshThrottle(force = true)
 
   private def onUnowned[A](req: Request[A], redirectsLeft: Int): Unit = {
     refreshThrottle(force = false)

@@ -163,18 +163,18 @@ trait CommandRunner[F[_], K](using KeyCodec[K]) {
     run(Strings.lcsIdx(key1, key2, minMatchLen, withMatchLen))
 
   /**
-    * Returns a digest of the value at `key` (Valkey `DIGEST`), or `None` if the key is absent.
+    * Returns a digest of the value at `key` (Redis `DIGEST`), or `None` if the key is absent.
     */
   final def digest(key: K): F[Option[String]] = run(Strings.digest(key))
 
   /**
-    * Deletes `key` only if `condition` holds against its current value (Valkey `DELEX`), returning whether it was deleted.
+    * Deletes `key` only if `condition` holds against its current value (Redis `DELEX`), returning whether it was deleted.
     */
   final def delex[V: ValueCodec](key: K, condition: DelexCondition[V] = DelexCondition.Always): F[Boolean] =
     run(Strings.delex(key, condition))
 
   /**
-    * Atomically sets several key/value pairs with a shared `expiry` and set `condition` (Valkey `MSETEX`), returning whether applied.
+    * Atomically sets several key/value pairs with a shared `expiry` and set `condition` (`MSETEX`), returning whether applied.
     */
   final def msetEx[V: ValueCodec](
     expiry: SetExpiry = SetExpiry.Clear,
@@ -182,7 +182,7 @@ trait CommandRunner[F[_], K](using KeyCodec[K]) {
   )(first: (K, V), rest: (K, V)*): F[Boolean] = run(Strings.msetEx(expiry, condition)(first, rest*))
 
   /**
-    * Increments the integer at `key` (Valkey `INCREX`), optionally clamping to bounds and updating expiry; see [[sage.commands.IncrExResult]].
+    * Increments the integer at `key` (Redis `INCREX`), optionally clamping to bounds and updating expiry; see [[sage.commands.IncrExResult]].
     */
   final def increxBy(
     key: K,
@@ -194,7 +194,7 @@ trait CommandRunner[F[_], K](using KeyCodec[K]) {
   ): F[IncrExResult[Long]] = run(Strings.increxBy(key, increment, saturate, lowerBound, upperBound, expiry))
 
   /**
-    * The floating-point form of [[increxBy]] (Valkey `INCREX`).
+    * The floating-point form of [[increxBy]] (Redis `INCREX`).
     */
   final def increxByFloat(
     key: K,
@@ -2284,8 +2284,6 @@ trait Client[F[_], K] extends CommandRunner[F, K] {
 
 object Client {
 
-  private val defaults = SageConfig()
-
   // Server invalidations can keep a cached read current only when the command names at least one key. Reject keyless reads even if they are
   // otherwise deterministic, and reject key positions outside the arguments, since the cache cannot read those keys.
   private[internal] def cacheable(command: Command[?]): Boolean =
@@ -2456,7 +2454,7 @@ object Client {
   private[client] def connectWith(
     factory: MultiplexedConnection.TransportFactory,
     scheduler: Scheduler = Scheduler.real,
-    config: SageConfig = defaults,
+    config: SageConfig = SageConfig(),
     events: Events = Events.disabled
   ): CIO[Client[CIO, String]] =
     start(new Live(factory, scheduler, config, events))

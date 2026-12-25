@@ -84,7 +84,7 @@ extension [K](client: Client[[A] =>> A < (Abort[SageException] & Async), K])(usi
       .flatMap(items => Stream.init(items))
 
   /**
-    * Lazily pages an entire stream by range, batching `XRANGE` and advancing past the last id each page. Stops when a page comes back empty.
+    * Lazily pages an entire stream by range, batching `XRANGE` and advancing past the last id each page. Stops at a page shorter than `batch`.
     */
   def xRangeAll[F: KeyCodec, V: ValueCodec](
     key: K,
