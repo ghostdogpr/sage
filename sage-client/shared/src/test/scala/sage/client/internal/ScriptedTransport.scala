@@ -2,6 +2,8 @@ package sage.client.internal
 
 import java.util.concurrent.atomic.AtomicReference
 
+import scala.collection.mutable
+
 import sage.Bytes
 import sage.protocol.Frame
 
@@ -28,6 +30,16 @@ object ScriptedTransport {
         case transport => transport
       }
     (wrapped, last)
+  }
+
+  def recording(respond: Bytes => Seq[Frame]): (Factory, mutable.ArrayBuffer[FakeTransport]) = {
+    val transports       = mutable.ArrayBuffer.empty[FakeTransport]
+    val factory: Factory = (onFrame, onClosed) => {
+      val transport = new FakeTransport(onFrame, onClosed, respond)
+      transports += transport
+      transport
+    }
+    (factory, transports)
   }
 
   def apply(respond: Bytes => Seq[Frame]): (Factory, () => FakeTransport) = capturing(factory(respond))

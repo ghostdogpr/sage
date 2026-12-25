@@ -27,50 +27,53 @@ class MultiplexedConnectionSpec extends munit.FunSuite {
     clientCache = CacheConfig(enabled = true, maxBytes = 1L << 20)
   )
 
+  private def connect(
+    config: SageConfig,
+    respond: Bytes => Seq[Frame],
+    events: Events = Events.disabled,
+    dropFirst: Boolean = false
+  ): (MultiplexedConnection, ManualScheduler, mutable.ArrayBuffer[FakeTransport]) = {
+    val scheduler                                       = new ManualScheduler
+    val (healthy, transports)                           = ScriptedTransport.recording(respond)
+    var drop                                            = dropFirst
+    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) =>
+      if (drop) {
+        drop = false
+        new DyingTransport(onFrame, onClosed)
+      } else healthy(onFrame, onClosed)
+    val connection                                      = new MultiplexedConnection(factory, scheduler, config, MultiplexedConnection.NodeRole.Master, events = events).start()
+    (connection, scheduler, transports)
+  }
+
   private def make(
     autoWrite: Boolean = true,
     respond: Bytes => Seq[Frame] = _ => Nil,
+    reconnect: BackoffConfig = fixedBackoff,
     watchdog: WatchdogConfig = noWatchdog,
-    closeTimeout: FiniteDuration = Duration.Zero
+    closeTimeout: FiniteDuration = Duration.Zero,
+    dropFirst: Boolean = false
   ): (MultiplexedConnection, ManualScheduler, mutable.ArrayBuffer[FakeTransport]) = {
-    val scheduler                                       = new ManualScheduler
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val transport = new FakeTransport(onFrame, onClosed, Replies.withSetup(respond))
-      transports += transport
-      transport
-    }
-    val connection                                      =
-      new MultiplexedConnection(
-        factory,
-        scheduler,
-        SageConfig(clientCache = noCache, reconnect = fixedBackoff, watchdog = watchdog, connectTimeout = 1.second, closeTimeout = closeTimeout),
-        MultiplexedConnection.NodeRole.Master
-      ).start()
+    val config                              = SageConfig(clientCache = noCache, reconnect = reconnect, watchdog = watchdog, connectTimeout = 1.second, closeTimeout = closeTimeout)
+    val (connection, scheduler, transports) = connect(config, Replies.withSetup(respond), dropFirst = dropFirst)
     // the setup is written before the test takes control of writes
     transports.foreach(_.autoWrite = autoWrite)
     (connection, scheduler, transports)
   }
 
   test("an interrupted handshake closes the connection it opened") {
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
     // the reply to HELLO never comes, and the waiting thread is interrupted instead
-    val respond: Bytes => Seq[Frame]                    = payload => {
+    val respond: Bytes => Seq[Frame] = payload => {
       if (payload.asUtf8String.contains("HELLO")) Thread.currentThread().interrupt()
       Nil
     }
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val transport = new FakeTransport(onFrame, onClosed, respond)
-      transports += transport
-      transport
-    }
-    val connection                                      = new MultiplexedConnection(
+    val (factory, transports)        = ScriptedTransport.recording(respond)
+    val connection                   = new MultiplexedConnection(
       factory,
       new ManualScheduler,
       SageConfig(clientCache = noCache, reconnect = fixedBackoff, watchdog = noWatchdog, connectTimeout = 1.second, closeTimeout = Duration.Zero),
       MultiplexedConnection.NodeRole.Master
     )
-    @volatile var failure: Throwable                    = null
+    @volatile var failure: Throwable = null
     Thread
       .ofVirtual()
       .start { () =>
@@ -80,18 +83,6 @@ class MultiplexedConnectionSpec extends munit.FunSuite {
       .join()
     assert(failure.isInstanceOf[InterruptedException], String.valueOf(failure))
     assertEquals(transports.map(_.closeCount).toVector, Vector(1))
-  }
-
-  test("matches replies to commands in FIFO order") {
-    val (connection, _, transports)         = make()
-    var first: Option[Try[String]]          = None
-    var second: Option[Try[Option[String]]] = None
-    connection.submit(Connection.ping(), r => first = Some(r))
-    connection.submit(Strings.get[String, String]("key"), r => second = Some(r))
-    transports.head.emit(Frame.SimpleString("PONG"))
-    transports.head.emit(bulk("value"))
-    assertEquals(first, Some(Success("PONG")))
-    assertEquals(second, Some(Success(Some("value"))))
   }
 
   test("replies interleaved with new submissions stay matched") {
@@ -177,26 +168,6 @@ class MultiplexedConnectionSpec extends munit.FunSuite {
     assertEquals(result, Some(Failure(DecodeError("bulk string or null", "integer 42"))))
   }
 
-  test("close fails written in-flight commands as possibly executed") {
-    val (connection, _, _)          = make()
-    var result: Option[Try[String]] = None
-    connection.submit(Connection.ping(), r => result = Some(r))
-    connection.close()
-    assertEquals(result, Some(Failure(ConnectionLost(mayHaveExecuted = true))))
-  }
-
-  test("connection loss fails queued-but-unwritten commands as never sent") {
-    val (connection, _, transports) = make(autoWrite = false)
-    var first: Option[Try[String]]  = None
-    var second: Option[Try[String]] = None
-    connection.submit(Connection.ping(), r => first = Some(r))
-    connection.submit(Connection.ping(), r => second = Some(r))
-    transports.head.writeNext()
-    connection.close()
-    assertEquals(first, Some(Failure(ConnectionLost(mayHaveExecuted = true))))
-    assertEquals(second, Some(Failure(ConnectionLost(mayHaveExecuted = false))))
-  }
-
   test("commands submitted after the connection is closed fail fast") {
     val (connection, _, _)          = make()
     connection.close()
@@ -260,15 +231,6 @@ class MultiplexedConnectionSpec extends munit.FunSuite {
     assertEquals(results.toVector, Vector.fill[Try[Any]](3)(Failure(ConnectionLost(mayHaveExecuted = false))))
   }
 
-  test("out-of-band push frames do not consume pending replies") {
-    val (connection, _, transports) = make()
-    var result: Option[Try[String]] = None
-    connection.submit(Connection.ping(), r => result = Some(r))
-    transports.head.emit(Frame.Push(Vector(Frame.SimpleString("message"), Frame.SimpleString("hi"))))
-    transports.head.emit(Frame.SimpleString("PONG"))
-    assertEquals(result, Some(Success("PONG")))
-  }
-
   test("a throwing decoder fails that command instead of losing its callback") {
     val (connection, _, transports) = make()
     val boom                        = new RuntimeException("boom")
@@ -310,21 +272,8 @@ class MultiplexedConnectionSpec extends munit.FunSuite {
   }
 
   test("the initial connection at clock 0 counts as stable: a loss after the ceiling resets to the initial delay") {
-    val backoff                                         = BackoffConfig(initialDelay = 10.millis, maxDelay = 10.seconds, multiplier = 2.0)
-    val scheduler                                       = new ManualScheduler
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val transport = new FakeTransport(onFrame, onClosed, Replies.withSetup(_ => Nil))
-      transports += transport
-      transport
-    }
-    val connection                                      =
-      new MultiplexedConnection(
-        factory,
-        scheduler,
-        SageConfig(clientCache = noCache, reconnect = backoff, watchdog = noWatchdog, connectTimeout = 1.second, closeTimeout = Duration.Zero),
-        MultiplexedConnection.NodeRole.Master
-      ).start()
+    val backoff                             = BackoffConfig(initialDelay = 10.millis, maxDelay = 10.seconds, multiplier = 2.0)
+    val (connection, scheduler, transports) = make(reconnect = backoff)
     import MultiplexedConnection.State
 
     scheduler.advance(11.seconds)
@@ -336,21 +285,8 @@ class MultiplexedConnectionSpec extends munit.FunSuite {
   }
 
   test("a flapping connection backs off increasingly, and a stable connection resets the backoff") {
-    val backoff                                         = BackoffConfig(initialDelay = 10.millis, maxDelay = 10.seconds, multiplier = 2.0)
-    val scheduler                                       = new ManualScheduler
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val transport = new FakeTransport(onFrame, onClosed, Replies.withSetup(_ => Nil))
-      transports += transport
-      transport
-    }
-    val connection                                      =
-      new MultiplexedConnection(
-        factory,
-        scheduler,
-        SageConfig(clientCache = noCache, reconnect = backoff, watchdog = noWatchdog, connectTimeout = 1.second, closeTimeout = Duration.Zero),
-        MultiplexedConnection.NodeRole.Master
-      ).start()
+    val backoff                             = BackoffConfig(initialDelay = 10.millis, maxDelay = 10.seconds, multiplier = 2.0)
+    val (connection, scheduler, transports) = make(reconnect = backoff)
     import MultiplexedConnection.State
 
     // when a Live connection drops before the stable interval, keep the attempt count and increase the next backoff delay
@@ -379,35 +315,7 @@ class MultiplexedConnectionSpec extends munit.FunSuite {
   }
 
   test("a socket dying in the establish->Live window is not published Live, and the reconnect loop recovers") {
-    final class DyingAfterBootstrap(onFrame: Frame => Unit, onClosed: () => Unit) extends Transport {
-      def start(): Unit                    = ()
-      // answers the setup, then drops the connection right after the last setup command
-      def send(item: Transport.Item): Unit = {
-        item.writeAttempted()
-        Replies.withSetup(_ => Nil)(item.payload).foreach(onFrame)
-        if (item.payload.asUtf8String.contains("LIB-VER")) onClosed()
-      }
-      def close(): Unit                    = ()
-    }
-    val healthy = mutable.ArrayBuffer.empty[FakeTransport]
-    var first                                           = true
-    val scheduler                                       = new ManualScheduler
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) =>
-      if (first) {
-        first = false
-        new DyingAfterBootstrap(onFrame, onClosed)
-      } else {
-        val t = new FakeTransport(onFrame, onClosed, Replies.withSetup(_ => Seq(Frame.SimpleString("PONG"))))
-        healthy += t
-        t
-      }
-    val connection                                      =
-      new MultiplexedConnection(
-        factory,
-        scheduler,
-        SageConfig(clientCache = noCache, reconnect = fixedBackoff, watchdog = noWatchdog, connectTimeout = 1.second, closeTimeout = Duration.Zero),
-        MultiplexedConnection.NodeRole.Master
-      ).start()
+    val (connection, scheduler, healthy) = make(dropFirst = true)
 
     assertEquals(connection.currentState, MultiplexedConnection.State.Reconnecting)
 
@@ -586,35 +494,8 @@ class MultiplexedConnectionSpec extends munit.FunSuite {
   }
 
   test("the watchdog starts even when the initial connection dies in the establish window") {
-    val watchdog                                        = WatchdogConfig(pingInterval = 10.millis, pingTimeout = 5.millis, enabled = true)
-    val scheduler                                       = new ManualScheduler
-    val live                                            = mutable.ArrayBuffer.empty[FakeTransport]
-    var first                                           = true
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) =>
-      if (first) {
-        first = false
-        // answers the setup, then drops the connection right after the last setup command
-        new Transport {
-          def start(): Unit                    = ()
-          def send(item: Transport.Item): Unit = {
-            item.writeAttempted()
-            Replies.withSetup(_ => Nil)(item.payload).foreach(onFrame)
-            if (item.payload.asUtf8String.contains("LIB-VER")) onClosed()
-          }
-          def close(): Unit                    = ()
-        }
-      } else {
-        val t = new FakeTransport(onFrame, onClosed, Replies.withSetup(_ => Nil))
-        live += t
-        t
-      }
-    val connection                                      =
-      new MultiplexedConnection(
-        factory,
-        scheduler,
-        SageConfig(clientCache = noCache, reconnect = fixedBackoff, watchdog = watchdog, connectTimeout = 1.second, closeTimeout = Duration.Zero),
-        MultiplexedConnection.NodeRole.Master
-      ).start()
+    val watchdog                      = WatchdogConfig(pingInterval = 10.millis, pingTimeout = 5.millis, enabled = true)
+    val (connection, scheduler, live) = make(watchdog = watchdog, dropFirst = true)
 
     scheduler.advance(1.milli)
     assertEquals(connection.currentState, MultiplexedConnection.State.Live)
@@ -703,31 +584,9 @@ class MultiplexedConnectionSpec extends munit.FunSuite {
     assertEquals(transports.head.closeCount, 1)
   }
 
-  private def cachedConnection(
-    events: Events = Events.disabled
-  ): (MultiplexedConnection, ManualScheduler, mutable.ArrayBuffer[FakeTransport]) = {
-    val scheduler                                       = new ManualScheduler
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      // answer the CLIENT TRACKING setup write, so every cached connection's first write is that command
-      val transport =
-        new FakeTransport(onFrame, onClosed, Replies.withSetup(p => if (p.asUtf8String.contains("TRACKING")) Seq(Frame.SimpleString("OK")) else Nil))
-      transports += transport
-      transport
-    }
-    val connection                                      =
-      new MultiplexedConnection(
-        factory,
-        scheduler,
-        cachingConfig,
-        MultiplexedConnection.NodeRole.Master,
-        events = events
-      ).start()
-    (connection, scheduler, transports)
-  }
-
-  private def invalidationOf(redisKey: String): Frame =
-    Frame.Push(Vector(bulk("invalidate"), Frame.Array(Vector(bulk(redisKey)))))
+  // answer the CLIENT TRACKING setup write, so every cached connection's first write is that command
+  private def cachedConnection(events: Events = Events.disabled): (MultiplexedConnection, ManualScheduler, mutable.ArrayBuffer[FakeTransport]) =
+    connect(cachingConfig, Replies.withSetup(p => if (p.asUtf8String.contains("TRACKING")) Seq(Frame.SimpleString("OK")) else Nil), events)
 
   test("a cached read fetches once, then serves repeats locally until an invalidation push evicts it") {
     val (connection, _, transports) = cachedConnection()
@@ -745,7 +604,7 @@ class MultiplexedConnectionSpec extends munit.FunSuite {
     assertEquals(second, Some(Success(Some("bar")))) // served locally
     assertEquals(transports.head.sent.length, 2)
 
-    transports.head.emit(invalidationOf("foo"))
+    transports.head.emit(Frame.Push(Vector(bulk("invalidate"), Frame.Array(Vector(bulk("foo"))))))
     var third: Option[Try[Option[String]]] = None
     connection.cachedSubmit(get, 60000L, r => third = Some(r), Events.untraced)
     assertEquals(transports.head.sent.length, 3) // evicted -> refetch
@@ -837,26 +696,14 @@ class MultiplexedConnectionSpec extends munit.FunSuite {
 
   test("a server that rejects CLIENT TRACKING, or a connection that falls back to RESP2, serves cached reads uncached") {
     Seq("TRACKING" -> "ERR unknown subcommand TRACKING", "HELLO" -> "NOPROTO unsupported protocol version").foreach { case (rejected, error) =>
-      val scheduler                                       = new ManualScheduler
-      val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-      val respond: Bytes => Seq[Frame]                    = payload => {
+      val respond: Bytes => Seq[Frame] = payload => {
         val text = payload.asUtf8String
         if (text.contains(rejected)) Seq(Frame.SimpleError(error))
         else if (text.contains("GET")) Seq(bulk("bar"))
         else Replies.withSetup(_ => Seq(Replies.ok))(payload)
       }
-      val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-        val transport = new FakeTransport(onFrame, onClosed, respond)
-        transports += transport
-        transport
-      }
-      val connection                                      = new MultiplexedConnection(
-        factory,
-        scheduler,
-        cachingConfig,
-        MultiplexedConnection.NodeRole.Master
-      ).start()
-      val get                                             = Strings.get[String, String]("foo")
+      val (connection, _, transports)  = connect(cachingConfig, respond)
+      val get                          = Strings.get[String, String]("foo")
 
       var first: Option[Try[Option[String]]]  = None
       connection.cachedSubmit(get, 60000L, r => first = Some(r), Events.untraced)

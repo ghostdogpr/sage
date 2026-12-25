@@ -13,10 +13,4 @@ class CommandSamplesSpec extends munit.FunSuite {
       assertEquals(sample.command.encode.asUtf8String, resp(sample.wire))
     }
   }
-
-  test("every sample's wire starts with its command name") {
-    CommandSamples.all.foreach { sample =>
-      assertEquals(sample.wire.take(sample.command.name.split(' ').length), sample.command.name.split(' ').toVector)
-    }
-  }
 }

@@ -1,6 +1,6 @@
 package sage.client.internal
 
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
+import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.concurrent.duration.*
 
@@ -20,7 +20,7 @@ class ZioLockCancellationSpec extends LockCancellationSpec {
   test("a body defect ends the scope and releases ownership") {
     val released = new AtomicBoolean(false)
     val failure  = new IllegalStateException("body defect")
-    val check    = tryWithLock(runner(released, new AtomicInteger(0), false), 300.millis)(CIO.lift(ZIO.die(failure))).lower.exit.map { exit =>
+    val check    = tryWithLock(runner(released, false), 300.millis)(CIO.lift(ZIO.die(failure))).lower.exit.map { exit =>
       assert(exit.causeOption.exists(_.defects.contains(failure)))
       assert(released.get())
     }
@@ -29,7 +29,7 @@ class ZioLockCancellationSpec extends LockCancellationSpec {
 
   test("a body that interrupts itself ends the scope and releases ownership") {
     val released = new AtomicBoolean(false)
-    val check    = tryWithLock(runner(released, new AtomicInteger(0), false), 300.millis)(CIO.lift(ZIO.interrupt)).lower.exit.map { exit =>
+    val check    = tryWithLock(runner(released, false), 300.millis)(CIO.lift(ZIO.interrupt)).lower.exit.map { exit =>
       assert(exit.isInterrupted)
       assert(released.get())
     }

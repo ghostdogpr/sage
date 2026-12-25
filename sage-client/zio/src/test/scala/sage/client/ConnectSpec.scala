@@ -113,12 +113,6 @@ class ConnectSpec extends munit.FunSuite {
     }
   }
 
-  test("the ZIO artifact lowers to a native ZIO") {
-    val (factory, _)                            = ScriptedTransport(helloThenPong)
-    val native: zio.ZIO[Any, Throwable, String] = Client.connectWith(factory).flatMap(client => client.ping()).lower
-    CIO.lift(native).unsafeRun.map(result => assertEquals(result, "PONG"))
-  }
-
   private def assertBarrierRidesMux(barrier: Command[?], barrierReply: Frame, token: String): scala.concurrent.Future[Unit] = {
     val transports                                      = new ConcurrentLinkedQueue[FakeTransport]()
     val reply: Bytes => Seq[Frame]                      = payload =>

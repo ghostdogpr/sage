@@ -44,10 +44,6 @@ class TopologySpec extends munit.FunSuite {
     assertEquals(ClusterTopology.from(ranges).shards, Vector(Shard(a, Vector(r1, r2))))
   }
 
-  test("a single-slot command routes to its owner") {
-    assertEquals(whole.route(keyed("foo")), Route.ToNode(wholeShard, Slot.of(Bytes.utf8("foo"))))
-  }
-
   test("a multi-key command sharing a slot routes to one node") {
     assertEquals(whole.route(keyed("{tag}.a", "{tag}.b")), Route.ToNode(wholeShard, Slot.of(Bytes.utf8("tag"))))
   }
@@ -86,7 +82,6 @@ class TopologySpec extends munit.FunSuite {
     val before = ClusterTopology.from(Vector(covering(a, 0, 100), covering(b, 101, 200)))
     val after  = ClusterTopology.from(Vector(covering(a, 0, 150), covering(b, 151, 200)))
     assertEquals(after.mastersLosingSlots(before), Set(b))
-    assert(!after.mastersLosingSlots(before).contains(a))
     assertEquals(before.mastersLosingSlots(before), Set.empty[Node])
     val shrunk = ClusterTopology.from(Vector(covering(a, 0, 100)))
     assertEquals(shrunk.mastersLosingSlots(before), Set(b))

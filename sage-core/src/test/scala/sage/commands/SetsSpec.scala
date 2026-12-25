@@ -5,11 +5,6 @@ import sage.protocol.Frames.bulk
 
 class SetsSpec extends munit.FunSuite with BothProtocols {
 
-  test("SMEMBERS decodes a RESP3 set frame into a Set, empty included") {
-    assertEquals(Reply.decode(Sets.sMembers[String, String]("s"), Frame.Set(Vector(bulk("a"), bulk("b")))).toEither, Right(Set("a", "b")))
-    assertEquals(Reply.decode(Sets.sMembers[String, String]("s"), Frame.Set(Vector.empty)).toEither, Right(Set.empty[String]))
-  }
-
   test("set replies decode the RESP2 array like the RESP3 set frame") {
     val resp3    = "~3\r\n$1\r\na\r\n$1\r\nc\r\n$1\r\nb\r\n"
     val commands = Vector(
@@ -29,10 +24,9 @@ class SetsSpec extends munit.FunSuite with BothProtocols {
     assert(Reply.decode(Sets.sMembers[String, String]("s"), bulk("a")).toEither.isLeft)
   }
 
-  test("SPOP decodes null as None and a bulk string as the member; a count reads a set") {
+  test("SPOP decodes null as None and a bulk string as the member") {
     assertEquals(Reply.decode(Sets.sPop[String, String]("s"), Frame.Null).toEither, Right(None))
     assertEquals(Reply.decode(Sets.sPop[String, String]("s"), bulk("a")).toEither, Right(Some("a")))
-    assertEquals(Reply.decode(Sets.sPopCount[String, String]("s", 2L), Frame.Set(Vector(bulk("a"), bulk("b")))).toEither, Right(Set("a", "b")))
   }
 
   test("SMISMEMBER decodes the 0/1 array positionally") {

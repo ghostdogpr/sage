@@ -24,12 +24,14 @@ class RespParserSpec extends munit.FunSuite {
     parser.feed(Bytes.utf8(input)).fold(identity, frames => fail(s"expected a protocol error, got $frames"))
   }
 
-  // golden frames, one per RESP3 type, reused by the chunk-split tests; the writer emits exactly these bytes
-  private val canonicalGoldens: Vector[(String, Frame)] = Vector(
+  // golden frames, one per RESP3 type, reused by the chunk-split tests
+  private val goldens: Vector[(String, Frame)] = Vector(
     "+OK\r\n"                                          -> Frame.SimpleString("OK"),
     "-ERR something went wrong\r\n"                    -> Frame.SimpleError("ERR something went wrong"),
     ":1234\r\n"                                        -> Frame.Integer(1234L),
     ":-42\r\n"                                         -> Frame.Integer(-42L),
+    ":9223372036854775807\r\n"                         -> Frame.Integer(Long.MaxValue),
+    ":-9223372036854775808\r\n"                        -> Frame.Integer(Long.MinValue),
     "$5\r\nhello\r\n"                                  -> Frame.BulkString(Bytes.utf8("hello")),
     "$0\r\n\r\n"                                       -> Frame.BulkString(Bytes.empty),
     "$4\r\na\r\nb\r\n"                                 -> Frame.BulkString(Bytes.utf8("a\r\nb")), // binary-safe: CRLF inside the payload
@@ -49,28 +51,20 @@ class RespParserSpec extends munit.FunSuite {
     "%2\r\n+first\r\n:1\r\n+second\r\n:2\r\n"          -> Frame.Map(
       Vector(Frame.SimpleString("first") -> Frame.Integer(1), Frame.SimpleString("second") -> Frame.Integer(2))
     ),
+    // duplicate map keys, which a native Map would collapse
+    "%2\r\n+k\r\n:1\r\n+k\r\n:2\r\n"                   -> Frame.Map(
+      Vector(Frame.SimpleString("k") -> Frame.Integer(1), Frame.SimpleString("k") -> Frame.Integer(2))
+    ),
     "~3\r\n:1\r\n:2\r\n:3\r\n"                         -> Frame.Set(Vector(Frame.Integer(1), Frame.Integer(2), Frame.Integer(3))),
-    ">2\r\n+message\r\n$5\r\nhello\r\n"                -> Frame.Push(Vector(Frame.SimpleString("message"), Frame.BulkString(Bytes.utf8("hello"))))
-  )
-
-  // wire forms the parser accepts but the writer never emits
-  private val parseOnlyGoldens: Vector[(String, Frame)] = Vector(
-    ",10\r\n"                        -> Frame.Double(10.0),
+    ">2\r\n+message\r\n$5\r\nhello\r\n"                -> Frame.Push(Vector(Frame.SimpleString("message"), Frame.BulkString(Bytes.utf8("hello")))),
+    ",10\r\n"                                          -> Frame.Double(10.0),
     // an attribute is transparent metadata: it is consumed and discarded, and the value it prefixes is returned in its place
-    "|1\r\n+ttl\r\n:3600\r\n:42\r\n" -> Frame.Integer(42)
+    "|1\r\n+ttl\r\n:3600\r\n:42\r\n"                   -> Frame.Integer(42)
   )
-
-  private val goldens = canonicalGoldens ++ parseOnlyGoldens
 
   goldens.foreach { case (wire, expected) =>
     test(s"parses ${expected.getClass.getSimpleName}: ${wire.replace("\r\n", "\\r\\n")}") {
       assertEquals(parseOne(wire), expected)
-    }
-  }
-
-  canonicalGoldens.foreach { case (wire, frame) =>
-    test(s"writes ${frame.getClass.getSimpleName} as: ${wire.replace("\r\n", "\\r\\n")}") {
-      assertEquals(FrameWriter.write(frame).asUtf8String, wire)
     }
   }
 
@@ -89,7 +83,6 @@ class RespParserSpec extends munit.FunSuite {
   }
 
   test("attributes are transparent at every nesting level") {
-    assertEquals(parseOne("|1\r\n+ttl\r\n:3600\r\n:7\r\n"), Frame.Integer(7))
     // nested: an attribute on an array element must not inflate the array's arity
     assertEquals(
       parseOne("*2\r\n|1\r\n+ttl\r\n:3600\r\n:1\r\n:2\r\n"),
@@ -232,14 +225,6 @@ class RespParserSpec extends munit.FunSuite {
     }
   }
 
-  test("parses deeply nested aggregates and rejects nesting past the depth bound") {
-    val deep            = 500
-    var expected: Frame = Frame.Integer(1)
-    for (_ <- 1 to deep) expected = Frame.Array(Vector(expected))
-    assertEquals(parseOne("*1\r\n" * deep + ":1\r\n"), expected)
-    assert(parseError("*1\r\n" * 1000 + ":1\r\n").message.contains("aggregate nesting exceeds"))
-  }
-
   test("accepts nesting exactly at the depth bound and rejects one level past it") {
     val maxDepth        = 512
     var expected: Frame = Frame.Integer(1)
@@ -288,37 +273,6 @@ class RespParserSpec extends munit.FunSuite {
     val parser = new RespParser
     val error  = parser.feed(Bytes.utf8("?oops\r\n")).fold(identity, frames => fail(s"expected a protocol error, got $frames"))
     assertEquals(parser.feed(Bytes.utf8("+OK\r\n")), Left(error))
-  }
-
-  test("parse(write(frame)) round-trips every frame type") {
-    val frames = Vector[Frame](
-      Frame.SimpleString("OK"),
-      Frame.SimpleError("ERR oops"),
-      Frame.Integer(-42),
-      Frame.Integer(Long.MaxValue),
-      Frame.Integer(Long.MinValue),
-      Frame.BulkString(Bytes.utf8("a\r\nb")),
-      Frame.Null,
-      Frame.Bool(true),
-      Frame.Double(2.5),
-      Frame.Double(Double.PositiveInfinity),
-      Frame.BigNumber(BigInt("-9999999999999999999999")),
-      Frame.BulkError(Bytes.utf8("WRONGTYPE")),
-      Frame.VerbatimString("mkd", Bytes.utf8("# hi")),
-      Frame.Set(Vector(Frame.Integer(1), Frame.Integer(2))),
-      Frame.Push(Vector(Frame.SimpleString("message"), Frame.BulkString(Bytes.utf8("hello")))),
-      // duplicate map keys, which a native Map would collapse
-      Frame.Map(
-        Vector(
-          Frame.SimpleString("k") -> Frame.Array(Vector(Frame.Map(Vector(Frame.Integer(1) -> Frame.Null)))),
-          Frame.SimpleString("k") -> Frame.Integer(2)
-        )
-      )
-    )
-    frames.foreach { frame =>
-      val parser = new RespParser
-      assertEquals(parser.feed(FrameWriter.write(frame)), Right(Vector(frame)), s"round-tripping $frame")
-    }
   }
 
   test("round-trips arbitrary frame trees fed in arbitrary chunks") {

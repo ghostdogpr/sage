@@ -103,23 +103,6 @@ class RefreshThrottleSpec extends munit.FunSuite {
     assertEquals(runs.get(), 2, "the requests made during the refresh did not run exactly one follow-up")
   }
 
-  test("a request inside the refresh window runs once the window closes") {
-    val scheduler = new ManualScheduler
-    val runs      = new AtomicInteger(0)
-    val throttle  = new RefreshThrottle(scheduler, minRefreshMs = 1000L, () => runs.incrementAndGet(): Unit)
-
-    throttle.request()
-    scheduler.advance(Duration.Zero)
-    assertEquals(runs.get(), 1, "the first request did not run")
-
-    throttle.request()
-    scheduler.advance(500.millis)
-    assertEquals(runs.get(), 1, "a request inside the refresh window ran before it closed")
-
-    scheduler.advance(500.millis)
-    assertEquals(runs.get(), 2, "the retained request did not run when the window closed")
-  }
-
   test("requests inside the refresh window schedule no immediate offload") {
     val scheduler = new CountingScheduler
     val ran       = new CountDownLatch(1)

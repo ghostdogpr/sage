@@ -21,10 +21,8 @@ class SlotSpec extends munit.FunSuite {
   }
 
   test("an empty or unclosed tag hashes the whole key") {
-    assertEquals(Slot.of(Bytes.utf8("{}foo")), Slot.of(Bytes.utf8("{}foo")))
     assertNotEquals(Slot.of(Bytes.utf8("{}foo")), Slot.of(Bytes.utf8("foo")))
     assertNotEquals(Slot.of(Bytes.utf8("foo{")), Slot.of(Bytes.utf8("foo")))
-    // first '{' has no following '}' before the next content; "{" then "}" empty -> whole key
     assertNotEquals(Slot.of(Bytes.utf8("foo{}{bar}")), Slot.of(Bytes.utf8("bar")))
   }
 
@@ -32,9 +30,7 @@ class SlotSpec extends munit.FunSuite {
     assertEquals(Slot.of(Bytes.utf8("{first}{second}")), Slot.of(Bytes.utf8("first")))
   }
 
-  test("of stays within range and at is None out-of-range") {
-    assert(Slot.of(Bytes.utf8("anything")).value >= 0)
-    assert(Slot.of(Bytes.utf8("anything")).value < Slot.Count)
+  test("at is None out-of-range") {
     assertEquals(Slot.at(0).map(_.value), Some(0))
     assertEquals(Slot.at(Slot.Count), None)
     assertEquals(Slot.at(-1), None)

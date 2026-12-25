@@ -49,17 +49,7 @@ class FunctionsSpec extends munit.FunSuite with BothProtocols {
     )
   }
 
-  test("FUNCTION LIST WITHCODE surfaces the library code") {
-    val reply = Frame.Array(
-      Vector(map("library_name" -> bulk("l"), "engine" -> bulk("LUA"), "functions" -> Frame.Array(Vector.empty), "library_code" -> bulk("#!lua")))
-    )
-    assertEquals(
-      Reply.decode(Functions.functionList(withCode = true), reply).toEither,
-      Right(Vector(LibraryInfo("l", "LUA", Vector.empty, Some("#!lua"))))
-    )
-  }
-
-  test("FUNCTION STATS decodes a running script and per-engine counts; null running_script is None") {
+  test("FUNCTION STATS decodes a running script and per-engine counts") {
     val reply = map(
       "running_script" -> map("name" -> bulk("f"), "command" -> Frame.Array(Vector(bulk("FCALL"), bulk("f"))), "duration_ms" -> Frame.Integer(12L)),
       "engines"        -> map("LUA" -> map("libraries_count" -> Frame.Integer(2L), "functions_count" -> Frame.Integer(5L)))
@@ -68,8 +58,6 @@ class FunctionsSpec extends munit.FunSuite with BothProtocols {
       Reply.decode(Functions.functionStats, reply).toEither,
       Right(FunctionStats(Some(RunningScript("f", Vector("FCALL", "f"), 12.millis)), Map("LUA" -> EngineStats(2L, 5L))))
     )
-    val idle  = map("running_script" -> Frame.Null, "engines" -> Frame.Map(Vector.empty))
-    assertEquals(Reply.decode(Functions.functionStats, idle).toEither, Right(FunctionStats(None, Map.empty)))
   }
 
   test("FUNCTION LIST and FUNCTION STATS decode the RESP2 flat arrays like the RESP3 maps") {

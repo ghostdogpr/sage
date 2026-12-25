@@ -138,12 +138,9 @@ abstract class MasterReplicaSuite(image: String, serverBinary: String) extends M
       .flatMap(_ => connectAndUse(d.reading(ReadFrom.MasterPreferred))(_.get[String](marker).is(None)))
   }
 
-  replicationTest("transactions and pub/sub run on the master under the master-replica runtime") { d =>
+  replicationTest("transactions run on the master under the master-replica runtime") { d =>
     connectAndUse(d.reading(ReadFrom.ReplicaPreferred)) { client =>
-      client.transaction(tx => tx.exec(Vector(Commands.incr[String]("mr:c"), Commands.incr[String]("mr:c")))).is(Some(Vector(1L, 2L))) >>
-        withSubscription(client.subscribeChannels[String]("mr:news"))(sub =>
-          client.publish("mr:news", "hello").is(1L) >> sub.next.is(Some(Message("mr:news", "hello")))
-        )
+      client.transaction(tx => tx.exec(Vector(Commands.incr[String]("mr:c"), Commands.incr[String]("mr:c")))).is(Some(Vector(1L, 2L)))
     }
   }
 

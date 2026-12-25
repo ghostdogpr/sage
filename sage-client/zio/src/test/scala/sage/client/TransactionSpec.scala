@@ -6,7 +6,7 @@ import kyo.compat.*
 
 import sage.SageException.{InvalidArgument, ServerError, TransactionDiscarded}
 import sage.client.internal.{Client, Replies, ScriptedTransport}
-import sage.client.internal.Replies.{bulk, ok, queued}
+import sage.client.internal.Replies.{ok, queued}
 import sage.commands.{Command, Commands, Execution}
 import sage.protocol.Frame
 
@@ -14,16 +14,13 @@ class TransactionSpec extends munit.FunSuite {
 
   private given ExecutionContext = munitExecutionContext
 
-  // Scripts a dedicated connection: HELLO bootstraps, WATCH/UNWATCH answer OK, the pipelined MULTI…EXEC batch (one write) answers with the
-  // supplied frame sequence, and a read GET answers a value. Match the batch first because it contains "MULTI" as well as the command names.
-  private def scripted(execReplies: Seq[Frame], getReply: Frame = bulk("v")): ScriptedTransport.Factory =
+  // Scripts a dedicated connection: HELLO bootstraps, the pipelined MULTI…EXEC batch (one write) answers with the supplied frame sequence,
+  // and any other command answers OK.
+  private def scripted(execReplies: Seq[Frame]): ScriptedTransport.Factory =
     ScriptedTransport.factory { payload =>
       val text = payload.asUtf8String
       if (text.contains("HELLO")) Seq(Replies.hello)
       else if (text.contains("MULTI")) execReplies
-      else if (text.contains("UNWATCH")) Seq(ok)
-      else if (text.contains("WATCH")) Seq(ok)
-      else if (text.contains("GET")) Seq(getReply)
       else Seq(ok)
     }
 

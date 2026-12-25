@@ -6,15 +6,17 @@ import scala.concurrent.duration.*
 
 import sage.SageException.DecodeError
 import sage.protocol.Frame
-import sage.protocol.Frames.{bulk, map}
+import sage.protocol.Frames.bulk
 
 class ServerSpec extends munit.FunSuite with BroadcastFolds with BothProtocols {
 
   test("CONFIG GET decodes a RESP3 map and the RESP2 flat-array shape alike") {
-    val resp3 = map("maxmemory" -> bulk("100mb"), "save" -> bulk("3600 1"))
-    assertEquals(Reply.decode(Server.configGet("*"), resp3).toEither, Right(Map("maxmemory" -> "100mb", "save" -> "3600 1")))
-    val resp2 = Frame.Array(Vector(bulk("maxmemory"), bulk("100mb")))
-    assertEquals(Reply.decode(Server.configGet("*"), resp2).toEither, Right(Map("maxmemory" -> "100mb")))
+    decodesAlike(
+      Server.configGet("*"),
+      "%2\r\n$9\r\nmaxmemory\r\n$5\r\n100mb\r\n$4\r\nsave\r\n$6\r\n3600 1\r\n",
+      Map("maxmemory" -> "100mb", "save" -> "3600 1")
+    )
+    decodesAlike(Server.configGet("nope"), "%0\r\n", Map.empty[String, String])
   }
 
   test("TIME decodes seconds + microseconds into an Instant") {
@@ -216,10 +218,6 @@ class ServerSpec extends munit.FunSuite with BroadcastFolds with BothProtocols {
     )
     decodesAlike(Server.latencyHistogram("nope"), "%0\r\n", Map.empty[String, CommandHistogram])
     assertEquals(expectedShape(Server.latencyHistogram("set"), Frame.Array(Vector(bulk("set")))), Some("latency histogram map"))
-  }
-
-  test("CONFIG GET decodes an empty reply under both protocols") {
-    decodesAlike(Server.configGet("nope"), "%0\r\n", Map.empty[String, String])
   }
 
   test("COMMAND GETKEYSANDFLAGS decodes key/flag pairs") {

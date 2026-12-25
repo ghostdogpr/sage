@@ -45,16 +45,19 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
     parse(payload.asUtf8String.split("\r\n").toList)
   }
 
-  // each subscribed name is its own command in the write, acknowledged by one confirmation push
-  private def confirmations(kind: String, payload: String): Seq[Frame] = {
-    val names = payload.split("\r\n").count(_ == kind.toUpperCase(Locale.ROOT))
-    (1 to names).map(i => Frame.Push(Vector(bulk(kind), bulk("?"), Frame.Integer(i.toLong))))
-  }
+  private def answeringPing(ping: Frame*): Bytes => Seq[Frame] =
+    commands(_).flatMap {
+      case List("PING") => ping
+      case command      => reply(command)
+    }
+
+  private val pingDenied = Frame.SimpleError("NOPERM User u has no permissions to run the 'ping' command")
+
+  private def shardSink(names: String*) = new SubscriptionConnection.Sink(names.toVector, SubscriptionConnection.Kind.Shard, 16)
 
   private def make(
     isLive: () => Boolean = () => true,
     watchdog: WatchdogConfig = noWatchdog,
-    bufferSize: Int = 16,
     respond: Bytes => Seq[Frame] = serverResponder,
     reconnect: BackoffConfig = fixedBackoff,
     refuseHello: () => Boolean = () => false,
@@ -72,7 +75,7 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
       transport
     }
     val config                                          =
-      SageConfig(reconnect = reconnect, watchdog = watchdog, connectTimeout = 1000.millis, pubsub = PubSubConfig(bufferSize = bufferSize))
+      SageConfig(reconnect = reconnect, watchdog = watchdog, connectTimeout = 1000.millis, pubsub = PubSubConfig(bufferSize = 16))
     (new SubscriptionConnection(factory, scheduler, config.copy(protocol = protocol), isLive, onLoss), scheduler, transports)
   }
 
@@ -252,24 +255,19 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
   }
 
   test("a subscribe the server rejects fails with its error and keeps the connection for other subscribers") {
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val respond: Bytes => Seq[Frame]                    = payload =>
+    val respond: Bytes => Seq[Frame] = payload =>
       if (payload.asUtf8String.contains("secret")) Seq(Frame.SimpleError("NOPERM no permissions to access the 'secret' channel"))
       else serverResponder(payload)
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val t = new FakeTransport(onFrame, onClosed, respond)
-      transports += t
-      t
-    }
+    val (factory, transports)        = ScriptedTransport.recording(respond)
     // a real clock, so a subscribe that never confirms gives up after connectTimeout
-    val connection                                      = new SubscriptionConnection(
+    val connection                   = new SubscriptionConnection(
       factory,
       Scheduler.real,
       SageConfig(reconnect = fixedBackoff, watchdog = noWatchdog, connectTimeout = 200.millis, pubsub = PubSubConfig(bufferSize = 16)),
       () => true
     )
-    val news                                            = connection.subscribeChannels(Vector("news"))
-    val error                                           = intercept[ServerError](connection.subscribeChannels(Vector("secret")))
+    val news                         = connection.subscribeChannels(Vector("news"))
+    val error                        = intercept[ServerError](connection.subscribeChannels(Vector("secret")))
     assertEquals(error.code, "NOPERM")
     assertEquals((transports.size, transports.head.closeCount), (1, 0))
     transports.head.emit(message("news", "still here"))
@@ -277,17 +275,12 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
   }
 
   test("a name the server rejected can be subscribed again once the server accepts it") {
-    @volatile var denied                                = true
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val respond: Bytes => Seq[Frame]                    = payload =>
+    @volatile var denied             = true
+    val respond: Bytes => Seq[Frame] = payload =>
       if (denied && payload.asUtf8String.contains("secret")) Seq(Frame.SimpleError("NOPERM no permissions to access the 'secret' channel"))
       else serverResponder(payload)
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val t = new FakeTransport(onFrame, onClosed, respond)
-      transports += t
-      t
-    }
-    val connection                                      = new SubscriptionConnection(
+    val (factory, transports)        = ScriptedTransport.recording(respond)
+    val connection                   = new SubscriptionConnection(
       factory,
       Scheduler.real,
       SageConfig(reconnect = fixedBackoff, watchdog = noWatchdog, connectTimeout = 1.second, pubsub = PubSubConfig(bufferSize = 16)),
@@ -296,7 +289,7 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
     connection.subscribeChannels(Vector("news"))
     intercept[ServerError](connection.subscribeChannels(Vector("secret")))
     denied = false
-    val secret                                          = connection.subscribeChannels(Vector("secret"))
+    val secret                       = connection.subscribeChannels(Vector("secret"))
     transports.head.emit(message("secret", "granted"))
     assertChannel(nextBlocking(secret), "secret", "granted")
   }
@@ -368,17 +361,10 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
   }
 
   test("a shard channel a busy owner refuses is placed again instead of ending its subscription") {
-    val respond: Bytes => Seq[Frame]                    = Replies.withSetup(_ => Seq(Frame.SimpleError("BUSY Redis is busy running a script")))
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => new FakeTransport(onFrame, onClosed, respond)
-    var moved                                           = 0
-    val connection                                      = new SubscriptionConnection(
-      factory,
-      new ManualScheduler,
-      SageConfig(reconnect = fixedBackoff, watchdog = noWatchdog, connectTimeout = 1000.millis, pubsub = PubSubConfig(bufferSize = 16)),
-      () => true,
-      SubscriptionConnection.OnLoss.Report(_ => (), () => (), () => moved += 1)
-    )
-    val sink                                            = new SubscriptionConnection.Sink(Vector("x"), SubscriptionConnection.Kind.Shard, 16)
+    val respond: Bytes => Seq[Frame] = Replies.withSetup(_ => Seq(Frame.SimpleError("BUSY Redis is busy running a script")))
+    var moved                        = 0
+    val (connection, _, _)           = make(respond = respond, onLoss = SubscriptionConnection.OnLoss.Report(_ => (), () => (), () => moved += 1))
+    val sink                         = shardSink("x")
     connection.attach(sink, sink.names)
     assertEquals((moved, sink.failure, connection.namesOf(sink)), (1, None, Vector.empty[String]))
   }
@@ -441,13 +427,8 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
   }
 
   test("a watchdog kill does not poison the next generation (no stale pingSentAtMillis kill-loop)") {
-    val silentToPing: Bytes => Seq[Frame]   = { payload =>
-      val s = payload.asUtf8String
-      if (s.contains("\r\nSUBSCRIBE\r\n")) confirmations("subscribe", s)
-      else Nil
-    }
     val watchdog                            = WatchdogConfig(pingInterval = 100.millis, pingTimeout = 50.millis, enabled = true)
-    val (connection, scheduler, transports) = make(watchdog = watchdog, respond = silentToPing)
+    val (connection, scheduler, transports) = make(watchdog = watchdog, respond = answeringPing())
     val sub                                 = connection.subscribeChannels(Vector("news"))
     assertEquals(transports.size, 1)
 
@@ -466,13 +447,8 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
   }
 
   test("a steady stream of message pushes does not suppress the keepalive PING (push proves only the read path)") {
-    val silentToPing: Bytes => Seq[Frame]   = { payload =>
-      val s = payload.asUtf8String
-      if (s.contains("\r\nSUBSCRIBE\r\n")) confirmations("subscribe", s)
-      else Nil // do not answer the probe; the watchdog eventually closes the connection after the keepalive times out
-    }
     val watchdog                            = WatchdogConfig(pingInterval = 100.millis, pingTimeout = 50.millis, enabled = true)
-    val (connection, scheduler, transports) = make(watchdog = watchdog, respond = silentToPing)
+    val (connection, scheduler, transports) = make(watchdog = watchdog, respond = answeringPing())
     connection.subscribeChannels(Vector("news"))
     assertEquals(transports.size, 1)
 
@@ -488,14 +464,8 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
   }
 
   test("the watchdog of a pub/sub-only user, whom the server refuses PING, keeps the connection") {
-    val respond: Bytes => Seq[Frame]        = payload =>
-      commands(payload).flatMap {
-        case List("PING")            => Seq(Frame.SimpleError("NOPERM User u has no permissions to run the 'ping' command"))
-        case List("SUBSCRIBE", name) => Seq(Frame.Push(Vector(bulk("subscribe"), bulk(name), Frame.Integer(1))))
-        case _                       => Nil
-      }
     val watchdog                            = WatchdogConfig(pingInterval = 100.millis, pingTimeout = 50.millis, enabled = true)
-    val (connection, scheduler, transports) = make(watchdog = watchdog, respond = respond)
+    val (connection, scheduler, transports) = make(watchdog = watchdog, respond = answeringPing(pingDenied))
     connection.subscribeChannels(Vector("news"))
     scheduler.advance(350.millis)
     assertEquals((transports.size, transports.head.closeCount), (1, 0))
@@ -512,7 +482,7 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
 
   test("closeIfEmpty keeps a connection holding a sink, closes it once empty, and then rejects a racing attach") {
     val (connection, _, transports) = make()
-    val sink                        = new SubscriptionConnection.Sink(Vector("orders"), SubscriptionConnection.Kind.Shard, 16)
+    val sink                        = shardSink("orders")
     connection.attach(sink, Vector("orders"))
 
     assert(!connection.closeIfEmpty(), "a connection carrying a live sink must not be evicted")
@@ -522,27 +492,14 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
     assert(connection.closeIfEmpty(), "with its last sink gone the connection is empty and closes")
     assertEquals(transports.head.closeCount, 1)
 
-    val late = new SubscriptionConnection.Sink(Vector("late"), SubscriptionConnection.Kind.Shard, 16)
+    val late = shardSink("late")
     intercept[NotConnected](connection.attach(late, Vector("late")))
   }
 
   test("an error reply with nothing pending drops the connection instead of being swallowed as a PONG") {
-    var terminated                                      = false
-    val scheduler                                       = new ManualScheduler
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val t = new FakeTransport(onFrame, onClosed, serverResponder)
-      transports += t
-      t
-    }
-    val connection                                      = new SubscriptionConnection(
-      factory,
-      scheduler,
-      SageConfig(reconnect = fixedBackoff, watchdog = noWatchdog, connectTimeout = 1000.millis, pubsub = PubSubConfig(bufferSize = 16)),
-      () => true,
-      SubscriptionConnection.OnLoss.Report(_ => terminated = true, () => (), () => ())
-    )
-    val sink                                            = new SubscriptionConnection.Sink(Vector("orders"), SubscriptionConnection.Kind.Shard, 16)
+    var terminated                  = false
+    val (connection, _, transports) = make(onLoss = SubscriptionConnection.OnLoss.Report(_ => terminated = true, () => (), () => ()))
+    val sink                        = shardSink("orders")
     connection.attach(sink, Vector("orders"))
     assertEquals(transports.size, 1)
 
@@ -552,29 +509,15 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
   }
 
   test("the confirmation of our own SUNSUBSCRIBE leaves a channel subscribed again meanwhile in place") {
-    val scheduler                                       = new ManualScheduler
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
     // the reader sees the SUNSUBSCRIBE reply only once the next SSUBSCRIBE is written, and in write order, before its confirmation
-    var unanswered                                      = Seq.empty[Frame]
-    val respond: Bytes => Seq[Frame]                    = payload =>
+    var unanswered                   = Seq.empty[Frame]
+    val respond: Bytes => Seq[Frame] = payload =>
       if (payload.asUtf8String.contains("\r\nSUNSUBSCRIBE\r\n")) {
         unanswered = Seq(Frame.Push(Vector(bulk("sunsubscribe"), bulk("x"), Frame.Integer(1))), Replies.hello); Nil
       } else { val replies = unanswered ++ serverResponder(payload); unanswered = Nil; replies }
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val t = new FakeTransport(onFrame, onClosed, respond)
-      transports += t
-      t
-    }
-    var dropped                                         = 0
-    val connection                                      = new SubscriptionConnection(
-      factory,
-      scheduler,
-      SageConfig(reconnect = fixedBackoff, watchdog = noWatchdog, connectTimeout = 1000.millis, pubsub = PubSubConfig(bufferSize = 16)),
-      () => true,
-      SubscriptionConnection.OnLoss.Report(_ => (), () => dropped += 1, () => ())
-    )
-    def shardSink(name: String)                         = new SubscriptionConnection.Sink(Vector(name), SubscriptionConnection.Kind.Shard, 16)
-    val (first, other, second)                          = (shardSink("x"), shardSink("y"), shardSink("x"))
+    var dropped                      = 0
+    val (connection, _, transports)  = make(respond = respond, onLoss = SubscriptionConnection.OnLoss.Report(_ => (), () => dropped += 1, () => ()))
+    val (first, other, second)       = (shardSink("x"), shardSink("y"), shardSink("x"))
     connection.attach(first, Vector("x"))
     connection.attach(other, Vector("y"))
     connection.detach(first, Vector("x"))
@@ -586,31 +529,18 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
   }
 
   test("a shard channel dropped while another channel's SSUBSCRIBE is unanswered is placed again, and the SSUBSCRIBE keeps its own reply") {
-    val scheduler                                       = new ManualScheduler
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
     // x's slot moves away just before the server reads SSUBSCRIBE y
-    val respond: Bytes => Seq[Frame]                    = payload =>
+    val respond: Bytes => Seq[Frame] = payload =>
       if (payload.asUtf8String.contains("\r\ny\r\n"))
         Seq(
           Frame.Push(Vector(bulk("sunsubscribe"), bulk("x"), Frame.Integer(0))),
           Frame.Push(Vector(bulk("ssubscribe"), bulk("y"), Frame.Integer(1)))
         )
       else serverResponder(payload)
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val t = new FakeTransport(onFrame, onClosed, respond)
-      transports += t
-      t
-    }
-    var (terminated, dropped)                           = (false, 0)
-    val connection                                      = new SubscriptionConnection(
-      factory,
-      scheduler,
-      SageConfig(reconnect = fixedBackoff, watchdog = noWatchdog, connectTimeout = 1000.millis, pubsub = PubSubConfig(bufferSize = 16)),
-      () => true,
-      SubscriptionConnection.OnLoss.Report(_ => terminated = true, () => dropped += 1, () => ())
-    )
-    def shardSink(name: String)                         = new SubscriptionConnection.Sink(Vector(name), SubscriptionConnection.Kind.Shard, 16)
-    val (x, y)                                          = (shardSink("x"), shardSink("y"))
+    var (terminated, dropped)        = (false, 0)
+    val (connection, _, transports)  =
+      make(respond = respond, onLoss = SubscriptionConnection.OnLoss.Report(_ => terminated = true, () => dropped += 1, () => ()))
+    val (x, y)                       = (shardSink("x"), shardSink("y"))
     connection.attach(x, x.names)
     connection.attach(y, y.names)
 
@@ -622,8 +552,8 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
   test("SUNSUBSCRIBE errors like Valkey's leave the shard connection and its other subscribers in place") {
     // like Valkey 9.1: a SUNSUBSCRIBE naming channels in two slots gets CROSSSLOT, and one for a slot the node no longer serves gets MOVED,
     // after the push that drops the channel when its slot moved while the SUNSUBSCRIBE was on its way
-    val redirect                                        = Frame.SimpleError("MOVED 1234 10.0.0.2:6379")
-    val respond: Bytes => Seq[Frame]                    = Replies.withSetup { payload =>
+    val redirect                          = Frame.SimpleError("MOVED 1234 10.0.0.2:6379")
+    val respond: Bytes => Seq[Frame]      = Replies.withSetup { payload =>
       commands(payload).flatMap {
         case List("SSUBSCRIBE", name)         => Seq(Frame.Push(Vector(bulk("ssubscribe"), bulk(name), Frame.Integer(1))))
         case List("SUNSUBSCRIBE", "moved")    => Seq(redirect)
@@ -634,23 +564,10 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
         case _                                => Nil
       }
     }
-    val scheduler                                       = new ManualScheduler
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val t = new FakeTransport(onFrame, onClosed, respond)
-      transports += t
-      t
-    }
-    var (terminated, moved)                             = (false, 0)
-    val connection                                      = new SubscriptionConnection(
-      factory,
-      scheduler,
-      SageConfig(reconnect = fixedBackoff, watchdog = noWatchdog, connectTimeout = 1000.millis, pubsub = PubSubConfig(bufferSize = 16)),
-      () => true,
-      SubscriptionConnection.OnLoss.Report(_ => terminated = true, () => (), () => moved += 1)
-    )
-    def shardSink(names: String*)                       = new SubscriptionConnection.Sink(names.toVector, SubscriptionConnection.Kind.Shard, 16)
-    val (multi, unowned, migrated, other)               = (shardSink("x", "y"), shardSink("moved"), shardSink("migrated"), shardSink("z"))
+    var (terminated, moved)               = (false, 0)
+    val (connection, _, transports)       =
+      make(respond = respond, onLoss = SubscriptionConnection.OnLoss.Report(_ => terminated = true, () => (), () => moved += 1))
+    val (multi, unowned, migrated, other) = (shardSink("x", "y"), shardSink("moved"), shardSink("migrated"), shardSink("z"))
     Seq(multi, unowned, migrated, other).foreach(sink => connection.attach(sink, sink.names))
     Seq(multi, unowned, migrated).foreach(sink => connection.detach(sink, sink.names))
 
@@ -664,32 +581,21 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
   }
 
   test("detaching many shard channels writes one HELLO, and later replies still match their commands") {
-    val respond: Bytes => Seq[Frame]                    = Replies.withSetup { payload =>
+    val respond: Bytes => Seq[Frame] = Replies.withSetup { payload =>
       commands(payload).flatMap {
         case List("SUNSUBSCRIBE", "c5") => Seq(Frame.SimpleError("MOVED 1234 10.0.0.2:6379"))
         case command                    => reply(command)
       }
     }
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val t = new FakeTransport(onFrame, onClosed, respond)
-      transports += t
-      t
-    }
-    var terminated                                      = false
-    val connection                                      = new SubscriptionConnection(
-      factory,
-      new ManualScheduler,
-      SageConfig(reconnect = fixedBackoff, watchdog = noWatchdog, connectTimeout = 1000.millis, pubsub = PubSubConfig(bufferSize = 16)),
-      () => true,
-      SubscriptionConnection.OnLoss.Report(_ => terminated = true, () => (), () => ())
-    )
-    val names                                           = Vector.tabulate(1000)(i => s"c$i")
-    val (many, kept, late)                              =
+    var terminated                   = false
+    val (connection, _, transports)  =
+      make(respond = respond, onLoss = SubscriptionConnection.OnLoss.Report(_ => terminated = true, () => (), () => ()))
+    val names                        = Vector.tabulate(1000)(i => s"c$i")
+    val (many, kept, late)           =
       (
-        new SubscriptionConnection.Sink(names, SubscriptionConnection.Kind.Shard, 16),
-        new SubscriptionConnection.Sink(Vector("kept"), SubscriptionConnection.Kind.Shard, 16),
-        new SubscriptionConnection.Sink(Vector("late"), SubscriptionConnection.Kind.Shard, 16)
+        shardSink(names*),
+        shardSink("kept"),
+        shardSink("late")
       )
     Seq(many, kept).foreach(sink => connection.attach(sink, sink.names))
     connection.detach(many, names)
@@ -765,23 +671,11 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
   }
 
   test("an SUNSUBSCRIBE keeps the cluster shard connection of a user granted only pub/sub, PING, HELLO and CLIENT") {
-    val user                                            = new LeastPrivilege
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val t = new FakeTransport(onFrame, onClosed, Replies.withSetup(user.respond))
-      transports += t
-      t
-    }
-    var terminated                                      = false
-    val connection                                      = new SubscriptionConnection(
-      factory,
-      new ManualScheduler,
-      SageConfig(reconnect = fixedBackoff, watchdog = noWatchdog, connectTimeout = 1000.millis, pubsub = PubSubConfig(bufferSize = 16)),
-      () => true,
-      SubscriptionConnection.OnLoss.Report(_ => terminated = true, () => (), () => ())
-    )
-    def shardSink(name: String)                         = new SubscriptionConnection.Sink(Vector(name), SubscriptionConnection.Kind.Shard, 16)
-    val (gone, kept, late)                              = (shardSink("gone"), shardSink("kept"), shardSink("late"))
+    val user                        = new LeastPrivilege
+    var terminated                  = false
+    val (connection, _, transports) =
+      make(respond = user.respond, onLoss = SubscriptionConnection.OnLoss.Report(_ => terminated = true, () => (), () => ()))
+    val (gone, kept, late)          = (shardSink("gone"), shardSink("kept"), shardSink("late"))
     Seq(gone, kept).foreach(sink => connection.attach(sink, sink.names))
     connection.detach(gone, gone.names)
     assertEquals((terminated, transports.size, transports.head.closeCount, user.denials), (false, 1, 0, 0))
@@ -803,19 +697,9 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
   }
 
   test("a socket dying in the establish->live window fires onTerminated in cluster mode instead of going silently Live") {
-    final class DyingAfterBootstrap(onFrame: Frame => Unit, onClosed: () => Unit) extends Transport {
-      def start(): Unit                    = ()
-      // answers the setup, then drops the connection right after the last setup command
-      def send(item: Transport.Item): Unit = {
-        item.writeAttempted()
-        serverResponder(item.payload).foreach(onFrame)
-        if (item.payload.asUtf8String.contains("LIB-VER")) onClosed()
-      }
-      def close(): Unit                    = ()
-    }
-    var terminatedCalled = false
+    var terminatedCalled                                = false
     val scheduler                                       = new ManualScheduler
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => new DyingAfterBootstrap(onFrame, onClosed)
+    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => new DyingTransport(onFrame, onClosed)
     val connection                                      = new SubscriptionConnection(
       factory,
       scheduler,
@@ -881,58 +765,25 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
   }
 
   test("a failed subscription reconnect emits ReconnectFailed instead of retrying in silence") {
-    val recorded                                        = new java.util.concurrent.ConcurrentLinkedQueue[sage.SageEvent]()
-    val events                                          = new Events {
-      def enabled: Boolean                      = true
-      def emitsEvents: Boolean                  = true
-      def tracer: Option[sage.CommandTracer]    = None
-      def serverNode: Option[sage.cluster.Node] = None
-      def emit(event: sage.SageEvent): Unit     = recorded.add(event): Unit
-      def close(): Unit                         = ()
-    }
-    var healthy                                         = true
-    val respond: Bytes => Seq[Frame]                    = payload =>
-      if (!healthy && payload.asUtf8String.contains("\r\nHELLO\r\n")) Seq(Frame.SimpleError("WRONGPASS invalid password"))
-      else serverResponder(payload)
-    val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
-    val factory: MultiplexedConnection.TransportFactory = (onFrame, onClosed) => {
-      val t = new FakeTransport(onFrame, onClosed, respond)
-      transports += t
-      t
-    }
-    val scheduler                                       = new ManualScheduler
-    val connection                                      =
-      new SubscriptionConnection(
-        factory,
-        scheduler,
-        SageConfig(reconnect = fixedBackoff, watchdog = noWatchdog, connectTimeout = 1000.millis, pubsub = PubSubConfig(bufferSize = 16)),
-        () => true,
-        SubscriptionConnection.OnLoss.Reconnect(() => (), events)
-      )
+    val events                              = new RecordingEvents
+    var healthy                             = true
+    val (connection, scheduler, transports) = make(refuseHello = () => !healthy, onLoss = SubscriptionConnection.OnLoss.Reconnect(() => (), events))
 
     connection.subscribeChannels(Vector("news"))
     healthy = false
     transports.head.close()
     scheduler.advance(1.milli)
     assert(
-      recorded.toArray.exists {
+      events.events.exists {
         case sage.SageEvent.Connection.ReconnectFailed(None, _: sage.SageException.ServerError) => true
         case _                                                                                  => false
       },
-      recorded.toArray.mkString(", ")
+      events.events.mkString(", ")
     )
   }
 
   test("a failed master-replica subscription reconnect names the node it tried, or none when there is no master") {
-    val recorded                                                    = new java.util.concurrent.ConcurrentLinkedQueue[sage.SageEvent]()
-    val events                                                      = new Events {
-      def enabled: Boolean                      = true
-      def emitsEvents: Boolean                  = true
-      def tracer: Option[sage.CommandTracer]    = None
-      def serverNode: Option[sage.cluster.Node] = None
-      def emit(event: sage.SageEvent): Unit     = recorded.add(event): Unit
-      def close(): Unit                         = ()
-    }
+    val events                                                      = new RecordingEvents
     val (first, second)                                             = (Node("first", 1), Node("second", 2))
     @volatile var master                                            = Option(first)
     val transports                                                  = mutable.ArrayBuffer.empty[FakeTransport]
@@ -953,7 +804,7 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
       SubscriptionConnection.OnLoss.Reconnect(() => (), events, () => following.node)
     )
     def failedOn(): Vector[Option[Node]]                            =
-      recorded.toArray.toVector.collect { case sage.SageEvent.Connection.ReconnectFailed(node, _) => node }
+      events.events.collect { case sage.SageEvent.Connection.ReconnectFailed(node, _) => node }
 
     connection.subscribeChannels(Vector("news"))
     master = Some(second)
@@ -1168,7 +1019,6 @@ class SubscriptionConnectionSpec extends munit.FunSuite {
         protocol = RespProtocol.Resp2,
         onLoss = SubscriptionConnection.OnLoss.Report(_ => terminated = true, () => dropped += 1, () => moved += 1)
       )
-    def shardSink(names: String*)    = new SubscriptionConnection.Sink(names.toVector, SubscriptionConnection.Kind.Shard, 16)
     val (gone, kept, late)           = (shardSink("x", "y", "moved"), shardSink("kept"), shardSink("late"))
     val news                         = connection.subscribeChannels(Vector("news"))
     Seq(gone, kept).foreach(sink => connection.attach(sink, sink.names))

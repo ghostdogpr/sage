@@ -26,14 +26,12 @@ abstract class LockCancellationSpec extends munit.FunSuite {
 
   protected def runner(
     released: AtomicBoolean,
-    renewals: AtomicInteger,
     stallRelease: Boolean,
     releaseCompleted: () => Unit = () => ()
   ): SharedRunner =
     new SharedRunner {
       def run[A](command: Command[A]): CIO[A] = CIO.defer(()).flatMap { _ =>
         command.args(4).asUtf8String match {
-          case "renew"   => renewals.incrementAndGet()
           case "release" =>
             released.set(true)
             releaseCompleted()
@@ -46,7 +44,6 @@ abstract class LockCancellationSpec extends munit.FunSuite {
 
   test("cancelling a protected body releases ownership and runs its finalizer") {
     val released         = new AtomicBoolean(false)
-    val renewals         = new AtomicInteger(0)
     val bodyStopped      = new AtomicBoolean(false)
     val bodyStarted      = Promise[Unit]()
     val remainingCleanup = new AtomicInteger(2)
@@ -57,12 +54,11 @@ abstract class LockCancellationSpec extends munit.FunSuite {
       }
       ()
     }
-    val releaseCompleted = () => signalCleanup()
     val body             = CIO.ensure(CIO.defer {
       bodyStopped.set(true)
       signalCleanup()
     })(CIO.defer(bodyStarted.trySuccess(())).flatMap(_ => CIO.never))
-    val scope            = tryWithLock(runner(released, renewals, false, releaseCompleted), 300.millis)(body)
+    val scope            = tryWithLock(runner(released, false, signalCleanup), 300.millis)(body)
     CIO
       .race(scope, CIO.fromScalaFuture(bodyStarted.future).map(_ => None))
       .unsafeRun
@@ -78,7 +74,6 @@ abstract class LockCancellationSpec extends munit.FunSuite {
 
   test("losing ownership cancels the protected body") {
     val bodyStarted      = new AtomicBoolean(false)
-    val bodyStopped      = new AtomicBoolean(false)
     val cleanupCompleted = Promise[Unit]()
     val commands         = new SharedRunner {
       def run[A](command: Command[A]): CIO[A] =
@@ -87,21 +82,18 @@ abstract class LockCancellationSpec extends munit.FunSuite {
           .fold(CIO.fail(_), CIO.value(_))
     }
     val body             = CIO.ensure(CIO.defer {
-      bodyStopped.set(true)
       val _ = cleanupCompleted.trySuccess(())
       ()
     })(CIO.defer(bodyStarted.set(true)).flatMap(_ => CIO.never))
     tryWithLock(commands, 300.millis)(body).liftToTry.unsafeRun
       .map(result => assert(result.failed.get.isInstanceOf[LockLost], result.toString))
       .flatMap(_ => cleanupCompleted.future)
-      .map(_ => assert(bodyStopped.get()))
   }
 
   test("cleanup stays bounded when the release command never replies") {
     val released = new AtomicBoolean(false)
-    val renewals = new AtomicInteger(0)
     val failure  = ServerError("ERR", "body failed")
-    tryWithLock(runner(released, renewals, true), 300.millis)(CIO.fail(failure)).unsafeRun.failed.map { error =>
+    tryWithLock(runner(released, true), 300.millis)(CIO.fail(failure)).unsafeRun.failed.map { error =>
       assert(error eq failure)
       assert(released.get())
     }

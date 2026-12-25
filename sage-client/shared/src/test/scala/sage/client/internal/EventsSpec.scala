@@ -19,16 +19,6 @@ class EventsSpec extends munit.FunSuite {
   private val fixedBackoff = BackoffConfig(initialDelay = 1.milli, maxDelay = 1.milli, multiplier = 1.0)
   private val noWatchdog   = WatchdogConfig(enabled = false)
 
-  // record events synchronously so tests can compare event and tracing order. Separate tests cover asynchronous dispatch.
-  final private class Recording(val tracer: Option[CommandTracer] = None, val serverNode: Option[Node] = None) extends Events {
-    private val buf                  = mutable.ArrayBuffer.empty[SageEvent]
-    def enabled: Boolean             = true
-    def emitsEvents: Boolean         = true
-    def emit(event: SageEvent): Unit = synchronized(buf += event: Unit)
-    def close(): Unit                = ()
-    def events: Vector[SageEvent]    = synchronized(buf.toVector)
-  }
-
   final private class Capturing(latch: CountDownLatch) extends SageListener {
     val received                        = new ConcurrentLinkedQueue[SageEvent]()
     def onEvent(event: SageEvent): Unit = {
@@ -208,7 +198,7 @@ class EventsSpec extends munit.FunSuite {
   }
 
   test("a submit interrupted on the caller's thread still completes the tracked command") {
-    val rec         = new Recording
+    val rec         = new RecordingEvents
     var settled     = Option.empty[scala.util.Try[String]]
     val tracked     = Events.trackCommand[String](rec, Connection.ping(None), r => settled = Some(r))
     val interrupted = new InterruptedException
@@ -221,7 +211,7 @@ class EventsSpec extends munit.FunSuite {
   }
 
   test("trackCommand emits a completion with name and outcome, and is transparent when disabled") {
-    val rec                                = new Recording
+    val rec                                = new RecordingEvents
     var settled                            = Option.empty[String]
     val tracked                            = Events.trackCommand[String](rec, Connection.ping(None), r => settled = r.toOption)
     tracked(Success("PONG"))
@@ -236,7 +226,7 @@ class EventsSpec extends munit.FunSuite {
   }
 
   test("attributeNode tags the completion with the node the routing layer resolved") {
-    val rec     = new Recording
+    val rec     = new RecordingEvents
     val tracked = Events.trackCommand[Long](rec, Strings.incr[String]("k"), _ => ())
     Events.attributeNode(tracked, Node("redis", 7000))
     tracked(Failure(sage.SageException.NotConnected()))
@@ -248,7 +238,7 @@ class EventsSpec extends munit.FunSuite {
 
   test("a tracked batch attributes each completion to the selected node, and routes its span there") {
     val tracer   = new RecordingTracer
-    val rec      = new Recording(Some(tracer))
+    val rec      = new RecordingEvents(Some(tracer))
     val node     = Node("replica", 7001)
     val commands = Vector(Connection.ping(None))
     val batch    = new Client.TrackedBatch(rec, commands, Events.startSpans(rec, commands), _ => ())
@@ -270,7 +260,7 @@ class EventsSpec extends munit.FunSuite {
 
   test("startSpan starts the span once on the caller; the trackCommand overload reuses it and still emits the event") {
     val tracer  = new RecordingTracer
-    val rec     = new Recording(Some(tracer))
+    val rec     = new RecordingEvents(Some(tracer))
     val span    = Events.startSpan(rec, Connection.ping(None))
     assertEquals(tracer.log.toVector, Vector("start:PING"))
     val tracked = Events.trackCommand[String](rec, Connection.ping(None), _ => (), span)
@@ -285,7 +275,7 @@ class EventsSpec extends munit.FunSuite {
 
   test("startSpan routes to a fixed serverNode when set (standalone), without a node ever being attributed") {
     val tracer = new RecordingTracer
-    val rec    = new Recording(Some(tracer), serverNode = Some(Node("localhost", 6379)))
+    val rec    = new RecordingEvents(Some(tracer), serverNode = Some(Node("localhost", 6379)))
     val span   = Events.startSpan(rec, Connection.ping(None))
     assertEquals(tracer.log.toVector, Vector("start:PING", "routed:localhost:6379"))
     Events.settleSpan(span, sage.Outcome.Succeeded)
@@ -294,7 +284,7 @@ class EventsSpec extends munit.FunSuite {
 
   test("deferSpan starts no span until startDeferred invokes its factory (a cache miss)") {
     val tracer = new RecordingTracer
-    val rec    = new Recording(Some(tracer))
+    val rec    = new RecordingEvents(Some(tracer))
     val make   = Events.deferSpan(rec, Connection.ping(None))
     assertEquals(tracer.log.toVector, Vector.empty) // capturing the context starts no span; a hit never invokes it
     val span = Events.startDeferred(make)
@@ -314,7 +304,7 @@ class EventsSpec extends munit.FunSuite {
 
   test("trackSpan drives the span but emits no event, and is transparent when no tracer is set") {
     val tracer  = new RecordingTracer
-    val rec     = new Recording(Some(tracer)) // emitsEvents is true, yet trackSpan must still not emit a CommandCompleted
+    val rec     = new RecordingEvents(Some(tracer)) // emitsEvents is true, yet trackSpan must still not emit a CommandCompleted
     val tracked = Events.trackSpan[String](rec, Connection.ping(None), _ => ())
     tracked(Success("PONG"))
     assertEquals(tracer.log.toVector, Vector("start:PING", "settled:Succeeded"))
@@ -336,7 +326,7 @@ class EventsSpec extends munit.FunSuite {
 
   test("emits Connected on connect and Disconnected on unexpected loss, tagged with the node") {
     val node            = Some(Node("shard-a", 6379))
-    val rec             = new Recording
+    val rec             = new RecordingEvents
     val (_, transports) = connect(node, rec)
     transports.head.close()
     assertEquals(
@@ -347,7 +337,7 @@ class EventsSpec extends munit.FunSuite {
 
   test("a failed reconnect establish surfaces the cause as ReconnectFailed instead of retrying opaquely") {
     val node                                            = Some(Node("shard-a", 6379))
-    val rec                                             = new Recording
+    val rec                                             = new RecordingEvents
     val scheduler                                       = new ManualScheduler
     var healthy                                         = true // first establish's HELLO succeeds; the reconnect's is rejected, as a rotated password would be
     val transports                                      = mutable.ArrayBuffer.empty[FakeTransport]
@@ -387,7 +377,7 @@ class EventsSpec extends munit.FunSuite {
 
   test("a reconnect establish aborted by close() is silent: shutdown is intentional, not a reconnect failure") {
     val node                                            = Some(Node("shard-a", 6379))
-    val rec                                             = new Recording
+    val rec                                             = new RecordingEvents
     val scheduler                                       = new ManualScheduler
     var attempt                                         = 0
     var connection: MultiplexedConnection               = null
@@ -436,7 +426,7 @@ class EventsSpec extends munit.FunSuite {
 
   test("a cached read misses then hits") {
     var writes          = 0
-    val rec             = new Recording
+    val rec             = new RecordingEvents
     val (connection, _) = connect(
       None,
       rec,
@@ -474,7 +464,7 @@ class EventsSpec extends munit.FunSuite {
       }
     }
     val get     = Strings.get[String, String]("k")
-    Events.trackCached[Option[String]](new Recording(Some(tracer)), get, _ => ()) { (_, trace) =>
+    Events.trackCached[Option[String]](new RecordingEvents(Some(tracer)), get, _ => ()) { (_, trace) =>
       def fetch(): Thread = Thread.ofPlatform().start(() => trace.fetching(get, (_: scala.util.Try[Option[String]]) => ()): Unit)
       val first           = fetch()
       entered.await()
