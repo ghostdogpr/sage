@@ -159,7 +159,10 @@ final private[client] class DedicatedPool(
       if (!isLive()) throw NotConnected()
       val remaining = deadlineNanos - System.nanoTime()
       // A lock deadline limits the write itself. An expired write must not take a slot even when one is immediately available.
-      if (deadlineMillis.isDefined && remaining <= 0L) throw acquireTimedOut(budgetNanos.nanos)
+      if (deadlineMillis.isDefined && remaining <= 0L) {
+        available.signal()
+        throw acquireTimedOut(budgetNanos.nanos)
+      }
       val reused    = takeIdleLocked()
       if (reused != null) reused
       else if (live.size + establishing.size < config.maxConnections) establishOutsideLock()

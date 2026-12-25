@@ -255,7 +255,7 @@ private[sage] object Server {
     Command("LATENCY", Command.NoKeys, Vector(History, Bytes.utf8(event)), Decode.vector(decodeLatencyHistory))
 
   private val decodeLatencyLatest: Frame => Either[DecodeError, LatencyEntry] = Decode.shape("latency latest [event, ts, latest, max]") {
-    case Frame.Array(Vector(Frame.BulkString(event), Frame.Integer(ts), Frame.Integer(latest), Frame.Integer(max))) =>
+    case Frame.Array(Frame.BulkString(event) +: Frame.Integer(ts) +: Frame.Integer(latest) +: Frame.Integer(max) +: _) =>
       Right(LatencyEntry(event.asUtf8String, Instant.ofEpochSecond(ts), latest.millis, max.millis))
   }
 

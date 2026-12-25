@@ -1,10 +1,12 @@
 package sage.client.inmemory
 
+import java.math.{BigDecimal, RoundingMode}
 import java.util.Locale
 
 import scala.collection.mutable
 import scala.concurrent.duration.{DurationLong, FiniteDuration}
 import scala.reflect.ClassTag
+import scala.util.Try
 
 import sage.Bytes
 import sage.codec.Doubles
@@ -167,11 +169,17 @@ private[inmemory] object Numbers {
     try Math.addExact(current.fold(0L)(parseLong(_).getOrElse(throw new Reject(invalid))), amount)
     catch { case _: ArithmeticException => throw new Reject(Errors.err("increment or decrement would overflow")) }
 
-  inline def addedFloat(current: Option[Bytes], amount: Double, inline invalid: Frame.SimpleError): Bytes = {
-    val updated = current.fold(0.0)(parseDouble(_).getOrElse(throw new Reject(invalid))) + amount
-    if (updated.isNaN || updated.isInfinite) throw new Reject(Errors.err("increment would produce NaN or Infinity"))
-    Bytes.utf8(formatDouble(updated))
+  inline def addedFloat(current: Option[Bytes], amount: Bytes, inline invalid: Frame.SimpleError): Bytes = {
+    val increment = parseDouble(amount).getOrElse(throw new Reject(Errors.notFloat))
+    val value     = current.fold(0.0)(parseDouble(_).getOrElse(throw new Reject(invalid)))
+    if ((value + increment).isNaN || (value + increment).isInfinite) throw new Reject(Errors.err("increment would produce NaN or Infinity"))
+    val sum       = current.fold(BigDecimal.ZERO)(decimal(_, value)).add(decimal(amount, increment))
+    Bytes.utf8(sum.setScale(17, RoundingMode.HALF_EVEN).stripTrailingZeros.toPlainString)
   }
+
+  // BigDecimal does not parse hexadecimal
+  private def decimal(bytes: Bytes, value: Double): BigDecimal =
+    if (value == 0.0) BigDecimal.ZERO else Try(new BigDecimal(bytes.asUtf8String)).getOrElse(new BigDecimal(value))
 
   /**
     * Formats a double the way `INCRBYFLOAT` does: plain decimal notation with no exponent and no trailing zeros.

@@ -28,7 +28,10 @@ class StringsSuite extends BothServersSuite {
 
   clientTest("INCRBYFLOAT increments with float precision") { client =>
     client.set("str-float", "10.5") >>
-      client.incrByFloat("str-float", 0.25).is(10.75)
+      client.incrByFloat("str-float", 0.25).is(10.75) >>
+      client.set("str-float", "0.1") >>
+      client.incrByFloat("str-float", 0.2).is(0.3) >>
+      client.get[String]("str-float").is(Some("0.3"))
   }
 
   clientTest("GETDEL returns the value and removes the key") { client =>

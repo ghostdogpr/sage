@@ -357,6 +357,42 @@ class DedicatedPoolSpec extends munit.FunSuite {
     pool.close()
   }
 
+  test("a lock write whose deadline passes after it was woken passes the connection to the next waiter") {
+    val lockDeadline         = 500L
+    val config               = DedicatedPoolConfig(maxConnections = 1, acquireTimeout = 10.seconds, idleTimeout = Duration.Inf)
+    @volatile var checkLive  = () => true
+    val (pool, scheduler, _) = make(replyWith(Seq(popReply)), isLive = () => checkLive(), config = config)
+    val held                 = pool.acquireForTransaction()
+    val served               = new java.util.concurrent.CountDownLatch(1)
+
+    def park(submit: => Unit): Unit = {
+      submit
+      val waiter   = new Thread(() => scheduler.advance(Duration.Zero))
+      waiter.setDaemon(true)
+      waiter.start()
+      val deadline = System.nanoTime() + 2.seconds.toNanos
+      while (waiter.getState != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) Thread.sleep(1)
+      assertEquals(waiter.getState, Thread.State.TIMED_WAITING)
+    }
+    try {
+      park(pool.useLockWrite(lockWrite, false, _ => (), new DedicatedPool.Lease, replication(scheduler, 0, lockDeadline)))
+      park(pool.use(blPop, reply => if (reply.isSuccess) served.countDown()))
+
+      // acquisition checks liveness while it holds the pool lock, so the lock write wakes up only after its deadline
+      var checks = 0
+      checkLive = () => {
+        checks += 1
+        if (checks == 2) {
+          pool.releaseTransaction(held, reusable = true)
+          Thread.sleep(lockDeadline)
+          false
+        } else true
+      }
+      intercept[NotConnected](pool.acquireForTransaction())
+      assert(served.await(2, java.util.concurrent.TimeUnit.SECONDS), "the blocking command must get the idle connection")
+    } finally pool.close()
+  }
+
   test("cancellation during bootstrap returns the unused healthy connection to the pool") {
     val bootstrapping                 = new java.util.concurrent.CountDownLatch(1)
     val proceed                       = new java.util.concurrent.CountDownLatch(1)

@@ -70,12 +70,11 @@ class ServerSpec extends munit.FunSuite with BroadcastFolds with BothProtocols {
     )
   }
 
-  test("LATENCY LATEST decodes event rows") {
-    val reply = Frame.Array(Vector(Frame.Array(Vector(bulk("command"), Frame.Integer(1700000000L), Frame.Integer(5L), Frame.Integer(20L)))))
-    assertEquals(
-      Reply.decode(Server.latencyLatest, reply).toEither,
-      Right(Vector(LatencyEntry("command", Instant.ofEpochSecond(1700000000L), 5.millis, 20.millis)))
-    )
+  test("LATENCY LATEST decodes event rows, with or without the sum and count that Valkey 8.1 adds") {
+    val row   = Vector(bulk("command"), Frame.Integer(1700000000L), Frame.Integer(5L), Frame.Integer(20L))
+    val entry = LatencyEntry("command", Instant.ofEpochSecond(1700000000L), 5.millis, 20.millis)
+    val reply = Frame.Array(Vector(Frame.Array(row), Frame.Array(row ++ Vector(Frame.Integer(25L), Frame.Integer(2L)))))
+    assertEquals(Reply.decode(Server.latencyLatest, reply).toEither, Right(Vector(entry, entry)))
   }
 
   test("WAITAOF decodes the [numlocal, numreplicas] pair; WAIT/WAITAOF ride the multiplexed connection and broadcast per master") {

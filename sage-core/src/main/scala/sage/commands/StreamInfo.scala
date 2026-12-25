@@ -159,7 +159,8 @@ private[sage] object StreamInfo {
         name     <- f.required("name", Decode.utf8String)
         pending  <- f.requiredOr("pending", Decode.long, 0L)
         idle     <- f.required("idle", Decode.millisDuration)
-        inactive <- f.optional("inactive", Decode.millisDuration)
+        // -1 until the consumer reads an entry
+        inactive <- f.optional("inactive", Decode.millisDuration).map(_.filter(_.toMillis != -1L))
       } yield ConsumerInfo(name, pending, idle, inactive)
     }
 
@@ -181,7 +182,7 @@ private[sage] object StreamInfo {
       for {
         name    <- f.required("name", Decode.utf8String)
         seen    <- f.optional("seen-time", Decode.millisInstant)
-        active  <- f.optional("active-time", Decode.millisInstant)
+        active  <- f.optional("active-time", Decode.millisInstant).map(_.filter(_.toEpochMilli != -1L))
         pel     <- f.optional("pel-count", Decode.long)
         pending <- f.optionalVector("pending", consumerPendingReply)
       } yield FullConsumerInfo(name, seen, active, pel, pending)
