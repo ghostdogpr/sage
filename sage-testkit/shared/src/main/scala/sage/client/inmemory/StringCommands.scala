@@ -104,7 +104,7 @@ private[inmemory] object StringCommands {
 
   private def incrByFloat(call: Call): Frame = {
     val key  = call.key(0)
-    val text = Numbers.addedFloat(call.string(key), call.double(1), Errors.notFloat)
+    val text = Numbers.addedFloat(call.string(key), call.args(1), Errors.notFloat)
     call.put(key, Value.Str(text))
     bulk(text)
   }

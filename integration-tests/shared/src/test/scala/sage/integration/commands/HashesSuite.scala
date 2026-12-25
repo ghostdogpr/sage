@@ -39,7 +39,9 @@ class HashesSuite extends BothServersSuite {
   clientTest("HINCRBY and HINCRBYFLOAT count atomically on a field") { client =>
     client.hSet("hash-incr", ("n", "10")) >>
       client.hIncrBy("hash-incr", "n", 5L).is(15L) >>
-      client.hIncrByFloat("hash-incr", "n", 0.5).is(15.5)
+      client.hIncrByFloat("hash-incr", "n", 0.5).is(15.5) >>
+      client.hSet("hash-incr", ("f", "0.1")) >>
+      client.hIncrByFloat("hash-incr", "f", 0.2).is(0.3)
   }
 
   clientTest("HRANDFIELD returns a member, a count of members, and field/value pairs") { client =>

@@ -1,6 +1,6 @@
 package sage.client
 
-import java.io.ByteArrayOutputStream
+import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import javax.net.ssl.SSLContext
@@ -268,32 +268,10 @@ object SageConfig {
         } yield Some(AuthConfig(password = pw, username = if (user.isEmpty) "default" else user))
     }
 
-  // Decode one RFC 3986 URI component. Decode each %XX byte, and preserve every other character, including '+'. Form encoding uses '+'
-  // for a space, but URI components do not. java.net.URLDecoder would therefore decode this value incorrectly. Read the joined %XX bytes as UTF-8.
+  // URLDecoder reads '+' as a space, and on JDK 21 it accepts "%-0"
   private def percentDecode(uri: String, label: String, component: String): Either[String, String] =
-    if (component.indexOf('%') < 0) Right(component)
-    else {
-      val out  = new ByteArrayOutputStream(component.length)
-      var i    = 0
-      var fail = false
-      while (i < component.length && !fail)
-        component.charAt(i) match {
-          case '%' if i + 2 < component.length && isHex(component.charAt(i + 1)) && isHex(component.charAt(i + 2)) =>
-            out.write(Integer.parseInt(component.substring(i + 1, i + 3), 16))
-            i += 3
-          case '%'                                                                                                 => fail = true
-          case c if c < 128                                                                                        =>
-            out.write(c.toInt)
-            i += 1
-          case c                                                                                                   =>
-            out.write(c.toString.getBytes(StandardCharsets.UTF_8))
-            i += 1
-        }
-      if (fail) Left(s"invalid redis URI '$uri': malformed percent-encoding in $label")
-      else Right(new String(out.toByteArray, StandardCharsets.UTF_8))
-    }
-
-  private def isHex(c: Char): Boolean = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+    if (component.matches("(?s).*%(?![0-9a-fA-F]{2}).*")) Left(s"invalid redis URI '$uri': malformed percent-encoding in $label")
+    else Right(URLDecoder.decode(component.replace("+", "%2B"), StandardCharsets.UTF_8))
 
   private def parseEndpoints(uri: String, hosts: String): Either[String, Vector[Endpoint]] =
     // limit -1 keeps trailing empty tokens (a stray comma), so a missing seed reaches parseEndpoint and is rejected rather than dropped

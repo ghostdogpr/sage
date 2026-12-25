@@ -50,11 +50,10 @@ private[inmemory] object HashCommands {
   }
 
   private def hIncrByFloat(call: Call): Frame = {
-    val name      = call.key(1)
-    val increment = call.double(2)
-    if (increment.isInfinite) throw new Reject(Errors.err("value is NaN or Infinity"))
-    val fields    = fieldsOf(call)
-    val text      = Numbers.addedFloat(fields.get(name), increment, Errors.err("hash value is not a float"))
+    val name   = call.key(1)
+    if (call.double(2).isInfinite) throw new Reject(Errors.err("value is NaN or Infinity"))
+    val fields = fieldsOf(call)
+    val text   = Numbers.addedFloat(fields.get(name), call.args(2), Errors.err("hash value is not a float"))
     call.put(call.key(0), Hash(fields.updated(name, text)))
     bulk(text)
   }

@@ -104,6 +104,12 @@ class InMemorySageClientSpec extends InMemorySuite {
     assertEquals((option.code, option.detail.contains("NX")), ("ERR", true))
   }
 
+  clients.test("INCRBYFLOAT rejects a sum past the largest Double and keeps the value") { client =>
+    client.set("k", Double.MaxValue)
+    intercept[ServerError](client.incrByFloat("k", 1e292))
+    assertEquals(client.get[Double]("k"), Some(Double.MaxValue))
+  }
+
   test("a closed client refuses commands") {
     val client = InMemorySageClient()
     client.close

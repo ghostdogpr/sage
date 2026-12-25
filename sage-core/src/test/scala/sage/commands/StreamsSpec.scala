@@ -181,6 +181,27 @@ class StreamsSpec extends munit.FunSuite with BothProtocols {
     )
   }
 
+  test("XINFO reports a consumer that never read an entry as having no activity time") {
+    val consumer = map(
+      "name"     -> bulk("c1"),
+      "pending"  -> Frame.Integer(0L),
+      "idle"     -> Frame.Integer(5L),
+      "inactive" -> Frame.Integer(-1L)
+    )
+    assertEquals(
+      Reply.decode(StreamInfo.xInfoConsumers("k", "g"), Frame.Array(Vector(consumer))).toEither.map(_.map(_.inactive)),
+      Right(Vector(None))
+    )
+
+    val fullConsumer = map("name" -> bulk("c1"), "active-time" -> Frame.Integer(-1L), "pending" -> Frame.Array(Vector.empty))
+    val group        = map("name" -> bulk("g1"), "last-delivered-id" -> bulk("0-0"), "consumers" -> Frame.Array(Vector(fullConsumer)))
+    val reply        = map("length" -> Frame.Integer(0L), "last-generated-id" -> bulk("0-0"), "groups" -> Frame.Array(Vector(group)))
+    assertEquals(
+      Reply.decode(StreamInfo.xInfoStreamFull[String, String, String]("k"), reply).toEither.map(_.groups.flatMap(_.consumers.map(_.activeTime))),
+      Right(Vector(None))
+    )
+  }
+
   test("XINFO STREAM FULL decodes the 4-element group PEL row and the 3-element consumer PEL row") {
     val groupPel    = Frame.Array(Vector(Frame.Array(Vector(bulk("1-0"), bulk("c1"), Frame.Integer(1000L), Frame.Integer(2L)))))
     val consumerPel = Frame.Array(Vector(Frame.Array(Vector(bulk("1-0"), Frame.Integer(1000L), Frame.Integer(2L)))))

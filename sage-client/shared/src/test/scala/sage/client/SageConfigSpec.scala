@@ -37,12 +37,13 @@ class SageConfigSpec extends munit.FunSuite {
     assertEquals(parsed("redis://us%65r:a%3Ab@h").auth, Some(AuthConfig("a:b", "user")))
     assertEquals(parsed("redis://:a+b@h").auth, Some(AuthConfig("a+b", "default"))) // '+' stays '+', not a space
     assertEquals(parsed("redis://:%E2%82%AC@h").auth, Some(AuthConfig("€", "default")))
+    assertEquals(parsed("redis://:p%40😀@h").auth, Some(AuthConfig("p@😀", "default")))
   }
 
   test("malformed percent-encoding in credentials fails with a Left") {
-    assert(SageConfig.fromUri("redis://:%zz@h").isLeft)
-    assert(SageConfig.fromUri("redis://:%4@h").isLeft)
-    assert(SageConfig.fromUri("redis://:%@h").isLeft)
+    Vector("%zz", "%4", "%", "%-1", "%-0", "%+1", "% 1", "%4+", "ok%40%4").foreach { password =>
+      assert(SageConfig.fromUri(s"redis://:$password@h").isLeft, password)
+    }
   }
 
   test("a /db path sets the database") {
