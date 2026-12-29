@@ -11,7 +11,7 @@ val circeVersion          = "0.14.17" // test-only: verifies ValueCodec.emap wit
 // backend effect libraries, declared explicitly so Scala Steward keeps them current
 val kyoVersion        = "1.0.0-RC6"
 val zioVersion        = "2.1.28"
-val catsEffectVersion = "3.7.1"
+val catsEffectVersion = "3.7.2"
 val fs2Version        = "3.16.0"
 val oxVersion         = "1.1.3"
 val pekkoVersion      = "2.1.0"
